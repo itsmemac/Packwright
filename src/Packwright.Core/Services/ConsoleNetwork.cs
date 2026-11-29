@@ -57,6 +57,66 @@ public static class ConsoleNetwork
 }
 
 /// <summary>
+/// How install by URL shares a package when Packwright runs where the console cannot reach it directly, such as in a
+/// Docker container on a bridge network. Neither variable is set on a desktop, which then shares on a free port at the
+/// address of the interface that routes to the console.
+/// </summary>
+public static class FileSharing
+{
+    /// <summary>The address the console downloads from, as "address" or "address:port" (when the port forwarded on
+    /// the host differs from <see cref="PortVariable"/>). In a container this is the server's own address.</summary>
+    public const string AddressVariable = "PACKWRIGHT_SERVE_ADDRESS";
+    /// <summary>The port to listen on instead of a free one, so it can be forwarded out of a container.</summary>
+    public const string PortVariable = "PACKWRIGHT_SERVE_PORT";
+
+    /// <summary>True in the Packwright Docker image (it sets PACKWRIGHT_CONTAINER=1) or any other container.</summary>
+    public static bool InContainer =>
+        Environment.GetEnvironmentVariable("PACKWRIGHT_CONTAINER") == "1" ||
+        File.Exists("/.dockerenv") || File.Exists("/run/.containerenv");
+
+    /// <summary>The fixed port to listen on, or null for a free one.</summary>
+    public static int? ListenPort() => ParsePort(Environment.GetEnvironmentVariable(PortVariable), PortVariable);
+
+    /// <summary>The address and port to put in the download link, or null to use the local interface.</summary>
+    public static async Task<(IPAddress Address, int? Port)?> AdvertisedAsync(CancellationToken token)
+    {
+        string? value = Environment.GetEnvironmentVariable(AddressVariable)?.Trim();
+        if (string.IsNullOrEmpty(value)) return null;
+        string host = value;
+        int? port = null;
+        int colon = value.LastIndexOf(':');
+        // "host:port" or "[v6]:port"; a bare IPv6 address has several colons and no port.
+        if (colon > 0 && (value.IndexOf(':') == colon || value[colon - 1] == ']'))
+        {
+            host = value[..colon];
+            port = ParsePort(value[(colon + 1)..], AddressVariable);
+        }
+        host = host.Trim('[', ']');
+        IPAddress address;
+        try
+        {
+            address = await ConsoleNetwork.ResolveLocalAsync(host, token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or ArgumentException)
+        {
+            throw new UserMessageException($"{AddressVariable} is set to \"{value}\", which is not an address on your local network. " +
+                                           "Set it to the server's own address (for example 192.168.1.10) and restart the container.", ex);
+        }
+        return (address, port);
+    }
+
+    private static int? ParsePort(string? text, string variable)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        if (int.TryParse(text.Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int port) &&
+            port is > 0 and <= 65535)
+            return port;
+        throw new UserMessageException($"{variable} has the port \"{text.Trim()}\", which is not a port number from 1 to 65535. " +
+                                       "Fix it and restart the container.");
+    }
+}
+
+/// <summary>
 /// Serves exactly one file over HTTP (GET, HEAD and ranges) at an unguessable address, bound to one local interface, so a
 /// console's package installer can download it. It stops when disposed.
 /// </summary>
@@ -71,7 +131,7 @@ public sealed class SingleFileServer : IAsyncDisposable
     private long _bytesServed;
     private long _lastRequestTicks;
 
-    private SingleFileServer(string file, IPAddress bind, int port)
+    private SingleFileServer(string file, IPAddress bind, int port, IPAddress? advertise, int? advertisePort)
     {
         _path = file;
         _length = new FileInfo(file).Length;
@@ -81,11 +141,17 @@ public sealed class SingleFileServer : IAsyncDisposable
         _listener.Start();
         Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
         Address = bind;
+        LinkAddress = advertise ?? bind;
+        LinkPort = advertisePort ?? Port;
         _loop = Task.Run(AcceptLoopAsync);
     }
 
+    /// <summary>The address and port listened on.</summary>
     public IPAddress Address { get; }
     public int Port { get; }
+    /// <summary>The address and port in <see cref="Url"/>: the listening ones, or those the console reaches it by.</summary>
+    public IPAddress LinkAddress { get; }
+    public int LinkPort { get; }
     public string Token { get; }
     public long Length => _length;
     public long BytesServed => Interlocked.Read(ref _bytesServed);
@@ -94,9 +160,13 @@ public sealed class SingleFileServer : IAsyncDisposable
     public bool FullyServed { get; private set; }
     public DateTime LastRequestUtc => new(Interlocked.Read(ref _lastRequestTicks), DateTimeKind.Utc);
 
-    public string Url => $"http://{(Address.AddressFamily == AddressFamily.InterNetworkV6 ? $"[{Address}]" : Address.ToString())}:{Port}/{Token}/{Uri.EscapeDataString(_name)}";
+    public string Url => $"http://{(LinkAddress.AddressFamily == AddressFamily.InterNetworkV6 ? $"[{LinkAddress}]" : LinkAddress.ToString())}:{LinkPort}/{Token}/{Uri.EscapeDataString(_name)}";
 
-    public static SingleFileServer Start(string file, IPAddress bind, int port = 0) => new(file, bind, port);
+    /// <param name="advertise">The address the client reaches this server by, when it is not <paramref name="bind"/>
+    /// (a forwarded port on a container's host).</param>
+    /// <param name="advertisePort">The port the client reaches it by, when it is not the one listened on.</param>
+    public static SingleFileServer Start(string file, IPAddress bind, int port = 0, IPAddress? advertise = null, int? advertisePort = null) =>
+        new(file, bind, port, advertise, advertisePort);
 
     private async Task AcceptLoopAsync()
     {

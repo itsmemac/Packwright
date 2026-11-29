@@ -282,8 +282,55 @@ public static class ConsoleSender
             throw new InvalidOperationException("This console has no install address yet. Add one in Settings, Manage consoles.");
         IPAddress console = await ConsoleNetwork.ResolveLocalAsync(profile.Host, token).ConfigureAwait(false);
         IPAddress local = ConsoleNetwork.LocalAddressFor(console);
-        await using SingleFileServer server = SingleFileServer.Start(package, local);
-        Logger.Info($"Serving {Path.GetFileName(package)} at {local}:{server.Port} for {profile.Name}.");
+        int? fixedPort = FileSharing.ListenPort();
+        (IPAddress Address, int? Port)? advertised = await FileSharing.AdvertisedAsync(token).ConfigureAwait(false);
+        if (advertised is null && FileSharing.InContainer)
+            Logger.Warn($"Running in a container without {FileSharing.AddressVariable}: the console is sent {local}, the container's own " +
+                        $"address. Unless the container is on the same network as the console (host or macvlan), set {FileSharing.AddressVariable} " +
+                        $"to the server's address and forward {FileSharing.PortVariable} ({(fixedPort?.ToString() ?? "not set")}).");
+
+        // A fixed port can serve one package at a time, so installs that share it take turns.
+        bool turn = false;
+        if (fixedPort is not null)
+        {
+            if (!SharedPort.Wait(0, CancellationToken.None))
+            {
+                progress.Report(new PackageTaskProgress("Waiting for the other install to finish", 0, 0, 0, 0));
+                await SharedPort.WaitAsync(token).ConfigureAwait(false);
+            }
+            turn = true;
+        }
+        try
+        {
+            await ServeAndInstallAsync(profile, package, local, fixedPort, advertised, progress, token).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (turn) SharedPort.Release();
+        }
+    }
+
+    private static readonly SemaphoreSlim SharedPort = new(1, 1);
+
+    private static async Task ServeAndInstallAsync(ConsoleProfile profile, string package, IPAddress local, int? fixedPort,
+        (IPAddress Address, int? Port)? advertised, IProgress<PackageTaskProgress> progress, CancellationToken token)
+    {
+        // Behind a forwarded port the container's own address is not the one in the link, so listen on every interface.
+        IPAddress bind = advertised is null ? local
+            : local.AddressFamily == AddressFamily.InterNetworkV6 ? IPAddress.IPv6Any : IPAddress.Any;
+        SingleFileServer server;
+        try
+        {
+            server = SingleFileServer.Start(package, bind, fixedPort ?? 0, advertised?.Address, advertised?.Port);
+        }
+        catch (SocketException ex) when (fixedPort is not null)
+        {
+            Logger.Exception($"Could not listen on port {fixedPort}", ex);
+            throw new UserMessageException($"Packwright could not share the package on port {fixedPort} ({FileSharing.PortVariable}): " +
+                                           $"{ex.Message}. Pick a port nothing else uses, forward it to the container, and restart the container.", ex);
+        }
+        await using SingleFileServer _ = server;
+        Logger.Info($"Serving {Path.GetFileName(package)} on {bind}:{server.Port} as {server.LinkAddress}:{server.LinkPort} for {profile.Name}.");
 
         (string requestUrl, string body) = BuildInstallRequest(profile, server.Url);
         if (!Uri.TryCreate(requestUrl, UriKind.Absolute, out Uri? target) || target.Scheme != Uri.UriSchemeHttp)
@@ -312,8 +359,12 @@ public static class ConsoleSender
             progress.Report(new PackageTaskProgress(started ? profile.Name + " is downloading the package" : "Waiting for " + profile.Name + " to start the download",
                 0, 0, Math.Min(server.BytesServed, server.Length), server.Length));
             if (!started && DateTime.UtcNow - asked > TimeSpan.FromMinutes(5))
-                throw new UserMessageException($"{profile.Name} never asked for the file. Check the request address in Settings, Manage consoles, " +
-                                               "and that your firewall lets Packwright share files on your network.");
+                throw new UserMessageException(FileSharing.InContainer
+                    ? $"{profile.Name} never asked for the file. Check the request address in Settings, Manage consoles. In Docker, set " +
+                      $"{FileSharing.AddressVariable} to the server's address, forward port {FileSharing.ListenPort()?.ToString() ?? "(set " + FileSharing.PortVariable + ")"} " +
+                      "to the container, and restart it."
+                    : $"{profile.Name} never asked for the file. Check the request address in Settings, Manage consoles, " +
+                      "and that your firewall lets Packwright share files on your network.");
             if (server.FullyServed && DateTime.UtcNow - server.LastRequestUtc > TimeSpan.FromSeconds(20)) break;
             if (started && DateTime.UtcNow - server.LastRequestUtc > TimeSpan.FromMinutes(5))
                 throw new UserMessageException($"{profile.Name} stopped downloading before it had the whole file. Try again.");

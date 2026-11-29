@@ -43,18 +43,18 @@ internal static class TempFolderTests
                 Path.GetFileName(beside).StartsWith(".Packwright-selftest-", StringComparison.Ordinal));
             Directory.Delete(beside);
 
-            Console.WriteLine("\n== converting exFAT to ZArchive (unpacks the image first)");
+            Console.WriteLine("\n== converting exFAT to FFPKG (unpacks the image first)");
             TemporaryFolders.Configure(chosen, nextToOutput: false);
-            string zar = Path.Combine(outputs, "game.zar");
-            await Ps5ImageConversionService.ConvertAsync(exfat, zar, Ps5ImageConversionTarget.ZArchive);
-            Check("converts with a chosen folder", File.Exists(zar));
+            string ffpkg = Path.Combine(outputs, "game.ffpkg");
+            await Ps5ImageConversionService.ConvertAsync(exfat, ffpkg, Ps5ImageConversionTarget.Ffpkg);
+            Check("converts with a chosen folder", File.Exists(ffpkg));
             Check("the chosen folder is kept", Directory.Exists(chosen));
             Check("the job's folder is removed", NoJobFolders(Path.Combine(chosen, "Packwright", "convert")));
 
             TemporaryFolders.Configure(chosen, nextToOutput: true);
-            string zarBeside = Path.Combine(outputs, "game-beside.zar");
-            await Ps5ImageConversionService.ConvertAsync(exfat, zarBeside, Ps5ImageConversionTarget.ZArchive);
-            Check("converts with work files next to the output", File.Exists(zarBeside));
+            string ffpkgBeside = Path.Combine(outputs, "game-beside.ffpkg");
+            await Ps5ImageConversionService.ConvertAsync(exfat, ffpkgBeside, Ps5ImageConversionTarget.Ffpkg);
+            Check("converts with work files next to the output", File.Exists(ffpkgBeside));
             Check("nothing is left next to the output",
                 !Directory.EnumerateDirectories(outputs, ".Packwright-*").Any());
 
@@ -62,8 +62,8 @@ internal static class TempFolderTests
             string blocker = Path.Combine(work, "a file");
             File.WriteAllText(blocker, "not a folder");
             TemporaryFolders.Configure(Path.Combine(blocker, "temp"), nextToOutput: false);
-            string blocked = Path.Combine(outputs, "blocked.zar");
-            string? message = await FailureOf(() => Ps5ImageConversionService.ConvertAsync(exfat, blocked, Ps5ImageConversionTarget.ZArchive));
+            string blocked = Path.Combine(outputs, "blocked.ffpkg");
+            string? message = await FailureOf(() => Ps5ImageConversionService.ConvertAsync(exfat, blocked, Ps5ImageConversionTarget.Ffpkg));
             Check("the conversion fails instead of using the system drive", message?.Contains("temporary folder") == true);
             Check("no output is written", !File.Exists(blocked));
             message = await FailureOf(() => MetadataEditor.ApplyAsync(exfat, Path.Combine(outputs, "edited.exfat"), false,

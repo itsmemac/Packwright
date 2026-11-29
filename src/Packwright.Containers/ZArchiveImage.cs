@@ -13,6 +13,9 @@ public sealed class ZArchiveBuildResult
     public required long ArchiveBytes { get; init; }
 }
 
+/// <summary>A file or folder to put in a ZArchive, with a '/' separated path.</summary>
+public readonly record struct ZArchiveSourceEntry(string Path, bool IsDirectory, long Size);
+
 /// <summary>Builds and verifies ZArchive (.zar) files from a dump folder.</summary>
 public static class ZArchiveImage
 {
@@ -30,6 +33,82 @@ public static class ZArchiveImage
         var directories = new List<string>();
         var files = new List<(string Path, string Relative, long Size)>();
         Collect(root, string.Empty, directories, files);
+        return await WriteAsync(directories,
+            files.Select(file => (file.Relative, file.Size, (Func<Stream>)(() => new FileStream(file.Path, FileMode.Open,
+                FileAccess.Read, FileShare.Read, CopyBufferSize, FileOptions.Asynchronous | FileOptions.SequentialScan)))).ToList(),
+            outputPath, progress, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Builds a ZArchive straight from the files of another image (or package), read through
+    /// <paramref name="openFile"/>, so nothing is unpacked to a temporary folder first. Files and folders are written
+    /// in the same order as <see cref="CreateFromDirectoryAsync"/> would write the unpacked tree, so the archive is
+    /// the same as one made by unpacking and packing.
+    /// </summary>
+    /// <param name="entries">Files and folders with '/' separated paths; parent folders are added when missing.</param>
+    public static Task<ZArchiveBuildResult> CreateFromEntriesAsync(IEnumerable<ZArchiveSourceEntry> entries,
+        Func<string, Stream> openFile, string outputPath, IProgress<FfpfscProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(entries);
+        ArgumentNullException.ThrowIfNull(openFile);
+        ArgumentException.ThrowIfNullOrWhiteSpace(outputPath);
+
+        // Folder -> (files, subfolders), keyed by the folder's path ("" is the root).
+        var folders = new Dictionary<string, (List<(string Name, string Path, long Size)> Files, SortedSet<string> Folders)>(StringComparer.Ordinal);
+        (List<(string Name, string Path, long Size)> Files, SortedSet<string> Folders) FolderAt(string path)
+        {
+            if (folders.TryGetValue(path, out var folder)) return folder;
+            folder = ([], new SortedSet<string>(StringComparer.Ordinal));
+            folders[path] = folder;
+            if (path.Length > 0)
+            {
+                int slash = path.LastIndexOf('/');
+                FolderAt(slash < 0 ? string.Empty : path[..slash]).Folders.Add(slash < 0 ? path : path[(slash + 1)..]);
+            }
+            return folder;
+        }
+        FolderAt(string.Empty);
+        foreach (ZArchiveSourceEntry entry in entries)
+        {
+            string path = entry.Path.Replace('\\', '/').Trim('/');
+            if (path.Length == 0) continue;
+            if (path.Split('/').Any(part => part is "" or "." or ".."))
+                throw new InvalidDataException("The source has an invalid path: " + entry.Path);
+            if (entry.IsDirectory)
+            {
+                FolderAt(path);
+                continue;
+            }
+            int slash = path.LastIndexOf('/');
+            FolderAt(slash < 0 ? string.Empty : path[..slash]).Files.Add((slash < 0 ? path : path[(slash + 1)..], path, entry.Size));
+        }
+
+        var directories = new List<string>();
+        var files = new List<(string Relative, long Size, Func<Stream> Open)>();
+        void Walk(string path)
+        {
+            var folder = folders[path];
+            foreach (var file in folder.Files.OrderBy(file => file.Name, StringComparer.Ordinal))
+            {
+                string source = file.Path;
+                files.Add((source, file.Size, () => openFile(source)));
+            }
+            foreach (string name in folder.Folders)
+            {
+                string child = path.Length == 0 ? name : path + "/" + name;
+                directories.Add(child);
+                Walk(child);
+            }
+        }
+        Walk(string.Empty);
+        return WriteAsync(directories, files, outputPath, progress, cancellationToken);
+    }
+
+    private static async Task<ZArchiveBuildResult> WriteAsync(List<string> directories,
+        List<(string Relative, long Size, Func<Stream> Open)> files, string outputPath,
+        IProgress<FfpfscProgress>? progress, CancellationToken cancellationToken)
+    {
         long total = files.Sum(file => file.Size);
 
         await using var stream = new FileStream(outputPath, FileMode.Create, FileAccess.Write, FileShare.None,
@@ -40,12 +119,11 @@ public static class ZArchiveImage
 
         long processed = 0;
         byte[] buffer = new byte[CopyBufferSize];
-        foreach ((string path, string relative, long size) in files)
+        foreach ((string relative, long size, Func<Stream> open) in files)
         {
             cancellationToken.ThrowIfCancellationRequested();
             writer.StartNewFile(relative);
-            await using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
-                CopyBufferSize, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            await using Stream input = open();
             long copied = 0;
             while (true)
             {

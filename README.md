@@ -74,7 +74,7 @@ If your games are on a NAS, run Packwright on the NAS itself and use it from a b
 **Docker:**
 
 ```bash
-docker run -d --name packwright -p 5800:5800 \
+docker run -d --name packwright -p 5800:5800 -p 5810:5810 \
   -v /path/to/appdata:/config -v /path/to/games:/games -v /path/to/scratch:/temp \
   -e USER_ID=99 -e GROUP_ID=100 \
   -e WEB_AUTHENTICATION_USERNAME=you -e WEB_AUTHENTICATION_PASSWORD='choose one' \
@@ -89,6 +89,7 @@ docker run -d --name packwright -p 5800:5800 \
 
 - **Sign-in** is always on. The page is served over HTTPS with a self-signed certificate, so the browser asks you to accept it once. To add more accounts or change a password without the environment variables, run `docker exec -it packwright webauth-user add <name>` (or `update`, `del`, `list`). Behind your own HTTPS reverse proxy, set `SECURE_CONNECTION=0` and `WEB_AUTHENTICATION_ALLOW_INSECURE=1`.
 - Files are written as `USER_ID`:`GROUP_ID` (Unraid's default is 99:100) with `UMASK` (default `0022`, `0000` on the Unraid template).
+- **Install by URL** (send to console): the console downloads the package from the container on port `5810`. Forward it (`-p 5810:5810`) and set `PACKWRIGHT_SERVE_ADDRESS` to the server's own address, for example `-e PACKWRIGHT_SERVE_ADDRESS=192.168.1.10`. If the host port is not 5810, add it: `192.168.1.10:5811`. `PACKWRIGHT_SERVE_PORT` changes the port inside the container. On a host or macvlan network (the container has its own address on your network), neither is needed.
 - **Screen size:** `DISPLAY_WIDTH` and `DISPLAY_HEIGHT` (default 1920×1080).
 - **Updating:** pull the new image (on Unraid, **Check for Updates** on the Docker page). The in-app update check is off in the container.
 - Other options of the base image (`TZ`, `DARK_MODE`, VNC on port 5900 with `VNC_PASSWORD`, and more) are described in [its documentation](https://github.com/jlesage/docker-baseimage-gui#environment-variables).
@@ -193,7 +194,7 @@ The **Health** page checks the whole library at a glance: files that were moved 
 - **Extract** a dump tree out of an image or package, and **verify** images and packages. A finished check says "Verified: no problems found" with what was checked and how long it took; a failed one says in plain words what is wrong.
 - **Edit files** inside exFAT and FFPKG images (replace, add, import a folder, create folders, delete). Changes are rebuilt beside the original and swapped in only after verification.
 - **Repair** a damaged exFAT image, **refresh the AMPR index**, and **rebuild** FFPKG metadata.
-- ZArchive files are written and read by a managed implementation of the [ZArchive](https://github.com/Exzap/ZArchive) format (zstd blocks, SHA-256 integrity). A new archive is verified after the build, and a `.zar` in your library is browsed in place, without unpacking it.
+- ZArchive files are written and read by a managed implementation of the [ZArchive](https://github.com/Exzap/ZArchive) format (zstd blocks, SHA-256 integrity). A `.zar` is written straight from the source folder, image or package, without unpacking it to the temporary folder first, so it needs only the space of the `.zar` itself. A new archive is verified after the build, and a `.zar` in your library is browsed in place, without unpacking it.
 
 ### Debug packages (FPKG)
 

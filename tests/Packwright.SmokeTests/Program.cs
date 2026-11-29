@@ -118,6 +118,8 @@ if (args.Length == 2 && args[0] == "temp-folders") return await Packwright.Smoke
 if (args.Length == 1 && args[0] == "update-pick") return Packwright.SmokeTests.UpdatePickTests.Run();
 if (args.Length == 2 && args[0] == "merge-parts") return await Packwright.SmokeTests.MergePartsTests.Run(args);
 if (args.Length == 2 && args[0] == "zar-writer") return await Packwright.SmokeTests.ZArchiveWriterTests.Run(args);
+if (args.Length == 2 && args[0] == "file-sharing") return await Packwright.SmokeTests.FileSharingTests.Run(args);
+if (args.Length == 2 && args[0] == "zar-stream") return await Packwright.SmokeTests.ZarStreamTests.Run(args);
 if (args.Length == 2 && args[0] == "ampr-refresh")
 {
     var result = await Packwright.Containers.ExfatAmprPatcher.RefreshAsync(args[1]);

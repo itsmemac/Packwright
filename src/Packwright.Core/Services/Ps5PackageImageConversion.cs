@@ -7,7 +7,7 @@ namespace Packwright.Core.Services;
 /// Converts a PS5 debug package into a standalone filesystem image (exFAT, FFPKG/UFS2 or FFPFSC).
 /// The package's readable content (inner PFS files plus outer CNT metadata such as
 /// <c>sce_sys/param.json</c>, artwork and trophies) is materialized to a temporary tree unchanged, with
-/// no file left out, then rebuilt in the target format.
+/// no file left out, then rebuilt in the target format. A ZArchive is written straight from the package's files instead.
 /// </summary>
 public static class Ps5PackageImageConversion
 {
@@ -28,6 +28,19 @@ public static class Ps5PackageImageConversion
         string outputFull = Path.GetFullPath(outputPath);
         if (string.Equals(packageFull, outputFull, StringComparison.OrdinalIgnoreCase))
             throw new IOException("The output path must be different from the source package.");
+
+        // A ZArchive is written straight from the package's files, without unpacking them to the temporary folder.
+        if (target == Ps5ImageConversionTarget.ZArchive)
+        {
+            using IReadOnlyGameFileSystem files = GameFileSystem.Open(game, cancellationToken);
+            GameFileRecord[] wanted = files.Files.Where(file => file.RelativePath.Length > 0).ToArray();
+            if (wanted.Length == 0)
+                throw new InvalidDataException(NoReadableFilesMessage(game));
+            return await Ps5ImageConversionService.WriteZArchiveAsync(
+                wanted.Select(file => new ZArchiveSourceEntry(GameFileSystem.NormalizePath(file.RelativePath), false, file.Size)),
+                path => files.OpenRead(path), outputFull, overwrite, Ps5ImageFormat.Unknown, new FileInfo(packageFull).Length,
+                progress, cancellationToken).ConfigureAwait(false);
+        }
 
         string tempRoot = TemporaryFolders.Create("pkg-image", outputFull);
         string tree = Path.Combine(tempRoot, "tree");

@@ -1,7 +1,7 @@
 # Packwright in a browser: the unchanged Linux desktop app, shown through noVNC.
 # Build from the repository root:
 #   docker build -f docker/Dockerfile -t packwright .
-# Web UI on port 5800, VNC on 5900. See docker/README.md.
+# Web UI on port 5800, VNC on 5900, install-by-URL downloads on 5810. See the Unraid and Docker section of README.md.
 
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
@@ -37,7 +37,13 @@ RUN set-cont-env APP_VERSION "$PACKWRIGHT_VERSION"
 ENV SECURE_CONNECTION=1 \
     WEB_AUTHENTICATION=1 \
     DARK_MODE=1 \
-    KEEP_APP_RUNNING=1
+    KEEP_APP_RUNNING=1 \
+    PACKWRIGHT_CONTAINER=1 \
+    PACKWRIGHT_SERVE_PORT=5810
+
+# Install by URL: the console downloads the package from this port. Forward it, and set PACKWRIGHT_SERVE_ADDRESS to the
+# server's own address (add ":port" when the host port differs), so the link the console gets points at the server.
+EXPOSE 5810
 
 # /config: settings, library cache, logs, certificates and the sign-in file.
 # /games:  your games (mount as many folders under it as you like).

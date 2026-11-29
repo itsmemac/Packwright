@@ -32,7 +32,8 @@ public sealed class FfpkgBuildOptions
 
 /// <summary>
 /// Converts between PS5 dump folders and the exFAT, FFPKG (UFS2), and FFPFSC image formats.
-/// Filesystem images are extracted to a temporary tree and rebuilt in the target format; wrapping a
+/// Filesystem images are extracted to a temporary tree and rebuilt in the target format; a ZArchive is written
+/// straight from the image's files, and wrapping a
 /// filesystem image into FFPFSC is done directly without extraction.
 /// </summary>
 public static class Ps5ImageConversionService
@@ -122,6 +123,11 @@ public static class Ps5ImageConversionService
             throw new InvalidDataException(
                 $"Converting {sourceFormat} to {target} is not supported.");
 
+        // An image becomes a ZArchive by reading its files straight out of it: no unpacked copy in the temporary folder.
+        if (!isDirectory && target == Ps5ImageConversionTarget.ZArchive)
+            return await StreamImageToZArchiveAsync(sourceFull, sourceFormat, sourceBytes, outputFull, overwrite, progress,
+                cancellationToken).ConfigureAwait(false);
+
         string? tempRoot = null;
         string? tempOutput = null;
         try
@@ -166,6 +172,94 @@ public static class Ps5ImageConversionService
         {
             if (tempOutput is not null) TryDelete(tempOutput);
             if (tempRoot is not null && Directory.Exists(tempRoot)) TryDeleteDirectory(tempRoot);
+        }
+    }
+
+    private static async Task<Ps5ImageConversionResult> StreamImageToZArchiveAsync(string source, Ps5ImageFormat format,
+        long sourceBytes, string output, bool overwrite, IProgress<Ps5ImageConversionProgress>? progress,
+        CancellationToken cancellationToken)
+    {
+        switch (format)
+        {
+            case Ps5ImageFormat.Exfat:
+            {
+                await using var image = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read,
+                    1024 * 1024, FileOptions.Asynchronous | FileOptions.RandomAccess);
+                using var volume = new ExfatVolume(image, leaveOpen: true);
+                return await WriteZArchiveAsync(volume.Entries.Select(entry => new ZArchiveSourceEntry(entry.Path, entry.IsDirectory, entry.Size)),
+                    volume.OpenFile, output, overwrite, format, sourceBytes, progress, cancellationToken).ConfigureAwait(false);
+            }
+            case Ps5ImageFormat.Ufs2:
+            {
+                using var volume = new Ufs2Volume(source);
+                return await WriteZArchiveAsync(volume.Entries.Select(entry => new ZArchiveSourceEntry(entry.Path, entry.IsDirectory, entry.Size)),
+                    volume.OpenFile, output, overwrite, format, sourceBytes, progress, cancellationToken).ConfigureAwait(false);
+            }
+            case Ps5ImageFormat.Pfs:
+            {
+                // Unwrap nested containers the way extraction does; every layer stays open while its payload is read.
+                var layers = new List<FfpfscVolume> { FfpfscVolume.Open(source) };
+                try
+                {
+                    while (layers[^1].InnerFilesystemKind == FfpfscInnerFilesystemKind.Pfs)
+                    {
+                        if (layers.Count > MaximumUnwrapDepth)
+                            throw new InvalidDataException("The FFPFSC image nests more than four container layers.");
+                        FfpfscVolume outer = layers[^1];
+                        layers.Add(FfpfscVolume.Open(outer.PayloadStream, outer.Path + "!" + outer.Info.InnerFileName, leaveOpen: true));
+                    }
+                    FfpfscVolume volume = layers[^1];
+                    return await WriteZArchiveAsync(volume.Entries.Select(entry => new ZArchiveSourceEntry(entry.Path, entry.IsDirectory, entry.Size)),
+                        volume.OpenFile, output, overwrite, format, sourceBytes, progress, cancellationToken).ConfigureAwait(false);
+                }
+                finally
+                {
+                    for (int i = layers.Count - 1; i >= 0; i--) layers[i].Dispose();
+                }
+            }
+            default:
+                throw new InvalidDataException($"Converting {format} to {Ps5ImageConversionTarget.ZArchive} is not supported.");
+        }
+    }
+
+    /// <summary>
+    /// Writes a ZArchive from files read straight out of a source (an image, or a package's file system) next to
+    /// <paramref name="outputPath"/>, verifies it and moves it into place. Nothing goes to the temporary folder.
+    /// </summary>
+    public static async Task<Ps5ImageConversionResult> WriteZArchiveAsync(IEnumerable<ZArchiveSourceEntry> entries,
+        Func<string, Stream> openFile, string outputPath, bool overwrite, Ps5ImageFormat sourceFormat, long sourceBytes,
+        IProgress<Ps5ImageConversionProgress>? progress, CancellationToken cancellationToken)
+    {
+        string outputFull = Path.GetFullPath(outputPath);
+        if (File.Exists(outputFull) && !overwrite)
+            throw new IOException($"The output file already exists: {outputFull}");
+        string outputDirectory = Path.GetDirectoryName(outputFull)
+            ?? throw new IOException("The output path has no parent folder: " + outputFull);
+        Directory.CreateDirectory(outputDirectory);
+        string? tempOutput = outputFull + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            ZArchiveBuildResult build = await ZArchiveImage.CreateFromEntriesAsync(entries, openFile, tempOutput,
+                progress is null ? null : new Progress<FfpfscProgress>(value =>
+                    progress.Report(new Ps5ImageConversionProgress(value.Stage, value.BytesProcessed, value.TotalBytes))),
+                cancellationToken).ConfigureAwait(false);
+            await VerifyOutputAsync(tempOutput, Ps5ImageConversionTarget.ZArchive, progress, cancellationToken).ConfigureAwait(false);
+            long outputBytes = new FileInfo(tempOutput).Length;
+            File.Move(tempOutput, outputFull, overwrite);
+            tempOutput = null;
+            return new Ps5ImageConversionResult
+            {
+                OutputPath = outputFull,
+                SourceFormat = sourceFormat,
+                Target = Ps5ImageConversionTarget.ZArchive,
+                SourceBytes = sourceBytes,
+                OutputBytes = outputBytes,
+                FileCount = build.FileCount
+            };
+        }
+        finally
+        {
+            if (tempOutput is not null) TryDelete(tempOutput);
         }
     }
 
