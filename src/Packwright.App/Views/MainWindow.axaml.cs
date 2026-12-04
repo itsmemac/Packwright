@@ -32,6 +32,7 @@ public partial class MainWindow : Window
         }
 
         InitializeThemeButton(services);
+        InitializeTitleBar(services);
         RootGrid.SizeChanged += (_, e) => ApplySidebarMode(e.NewSize.Width);
         RestoreWindowBounds(services);
         Closing += (_, _) => SaveWindowBounds(services);
@@ -125,7 +126,8 @@ public partial class MainWindow : Window
         _compactSidebar = compact;
 
         RootGrid.ColumnDefinitions[0].Width = new GridLength(compact ? 68 : 236);
-        Sidebar.Padding = compact ? new Thickness(8, 18, 8, 14) : new Thickness(16, 18, 16, 14);
+        double top = 18 + _sidebarTopInset;
+        Sidebar.Padding = compact ? new Thickness(8, top, 8, 14) : new Thickness(16, top, 16, 14);
         BrandText.IsVisible = WorkspaceLabel.IsVisible = !compact;
         BrandLogo.HorizontalAlignment = compact ? Avalonia.Layout.HorizontalAlignment.Center : Avalonia.Layout.HorizontalAlignment.Left;
         BrandRow.Margin = compact ? new Thickness(0, 0, 0, 18) : new Thickness(4, 0, 0, 26);
@@ -274,6 +276,7 @@ public partial class MainWindow : Window
         if (index == Array.IndexOf(_pages, SettingsPane)) SettingsPane.RefreshLayoutChoice();
         if (index == Array.IndexOf(_pages, HealthPane)) HealthPane.OnShown();
         for (int i = 0; i < _pages.Length; i++) _pages[i].IsVisible = i == index;
+        UpdatePageHeading();
     }
 
     private void UpdateTaskSummary()
@@ -293,7 +296,9 @@ public partial class MainWindow : Window
         IReadOnlyList<QueuedPackageTask> tasks = AppServices.Instance.Queue.Tasks;
         int running = tasks.Count(task => task.Status == PackageTaskStatus.Running);
         int queued = tasks.Count(task => task.Status == PackageTaskStatus.Queued);
-        TaskSummary.Text = running + queued == 0 ? string.Empty : $"{running} running, {queued} queued";
+        UpdateTaskChip();
+        UpdatePageHeading();
+        ApplyTitleMode(TitleStrip.Bounds.Width);
         TaskBadge.IsVisible = running + queued > 0;
         TaskBadgeText.Text = running + queued > 99 ? "99+" : (running + queued).ToString();
     }

@@ -359,7 +359,8 @@ public static class ZArchiveImage
                 offset += (ulong)size;
                 blocksChecked++;
             }
-            progress?.Report(new FfpfscProgress("Verifying ZArchive blocks", r + 1, recordCount));
+            // Bytes of the data section checked so far: the task list shows the numbers as sizes, not as a record count.
+            progress?.Report(new FfpfscProgress("Verifying ZArchive blocks", (long)Math.Min(offset, dataSize), (long)dataSize));
         }
 
         // File tree: the root is a directory and every directory range stays inside the tree.

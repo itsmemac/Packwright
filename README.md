@@ -1,6 +1,6 @@
-# Packwright
+# Packwright: PS5 PKG Tool
 
-One app to manage your PS5 dump and image collection, read PS5 packages, fix their details, and build, convert and send them. For **Windows, Linux and macOS**.
+**Packwright is a PS5 PKG tool and PS5 package manager** for **Windows, Linux and macOS**, with a Docker image for Unraid and other servers. It reads PS5 packages (`.pkg`), builds and extracts debug packages (FPKG), and converts game dumps to and from exFAT, FFPKG, FFPFSC and ZArchive (`.zar`) images. It also manages your PS5 dump and image collection, fixes missing game details, and sends packages to your console.
 
 ![Packwright showing a library of PS5 games as artwork cards, with the details panel open](docs/library.webp)
 
@@ -156,9 +156,9 @@ Only do this for downloads you got from this project's [releases page](https://g
    Packwright --open "D:\Games\MyGame.pkg"
    ```
 
-5. Every job is queued on the **Tasks** page, where you can follow progress, cancel, retry or clear it. Queued work survives a restart.
+5. Every job is queued on the **Tasks** page, which opens as soon as you start one. Each task shows its speed and about how long its current step has left, and you can cancel, retry or clear it. Queued work survives a restart.
 
-Packwright runs as one window: starting it again brings the open window to the front. It remembers the window's size, position and whether it was maximized.
+Packwright runs as one window: starting it again brings the open window to the front. It remembers the window's size, position and whether it was maximized. Its own title bar shows the page you are on, the library search (Ctrl+K) and running tasks; Settings can switch back to the system title bar.
 
 ## Features
 
@@ -286,7 +286,7 @@ Example: `id:PPSA01 size:>20GB -dlc | category:patch`.
 | Settings (including consoles and presets), library cache, task history | Windows `%LOCALAPPDATA%\Packwright`, Linux and macOS `~/.local/share/Packwright` |
 | Library-only edits (`metadata-overrides.json`, `overrides/` for custom icons) | the same folder |
 | Logs | `logs/` inside that folder (also shown on the **Log** page) |
-| Temporary work files | your system temporary folder, or the one chosen under **Settings > Temporary folder** (or next to the output); only used when an image has to be unpacked first. The command line takes `--temp <folder>` too |
+| Temporary work files | next to the output by default, so a big conversion does not fill the system drive; or your system temporary folder, or one you choose, under **Settings > Temporary folder**. Only used when an image has to be unpacked first. The command line takes `--temp <folder>` too |
 
 Delete the folder to reset the app. Setting the `PACKWRIGHT_DATA` environment variable to a folder makes a separate copy of the app use that folder instead (handy for testing).
 

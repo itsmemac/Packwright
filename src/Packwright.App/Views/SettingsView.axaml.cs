@@ -109,6 +109,8 @@ public partial class SettingsView : UserControl
         UpdateCheckBox.IsChecked = settings.CheckForUpdates;
         ViewBox.SelectedItem = Layouts.Contains(settings.LibraryLayout) ? settings.LibraryLayout : "Cards";
         ThumbnailsBox.IsChecked = settings.ShowThumbnails;
+        OpenTasksBox.IsChecked = settings.OpenTasksOnStart;
+        SystemTitleBarBox.IsChecked = settings.SystemTitleBar;
         OutputBox.Text = settings.OutputDirectory;
         TempBox.Text = settings.TempDirectory;
         TempNextToOutputBox.IsChecked = settings.TempNextToOutput;
@@ -194,9 +196,12 @@ public partial class SettingsView : UserControl
         settings.UpdateCheckAsked = true;
         settings.LibraryLayout = ViewBox.SelectedItem as string ?? "Cards";
         settings.ShowThumbnails = ThumbnailsBox.IsChecked == true;
+        settings.OpenTasksOnStart = OpenTasksBox.IsChecked == true;
+        settings.SystemTitleBar = SystemTitleBarBox.IsChecked == true;
         settings.OutputDirectory = OutputBox.Text?.Trim() ?? string.Empty;
         settings.TempDirectory = tempFolder;
         settings.TempNextToOutput = TempNextToOutputBox.IsChecked == true;
+        settings.TempLocationChosen = true;
         settings.RenameFormat = RenameFormatBox.Text?.Trim() ?? string.Empty;
         settings.OpenOutputAfterTask = OpenOutputBox.IsChecked == true;
         settings.MaxPreviewMb = (int)(PreviewMbBox.Value ?? 16);

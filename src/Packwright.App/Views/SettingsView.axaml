@@ -34,6 +34,8 @@
                          Classes="muted" FontSize="12" TextWrapping="Wrap" />
             </StackPanel>
             <CheckBox x:Name="ThumbnailsBox" Content="Show game artwork in the library" />
+            <CheckBox x:Name="OpenTasksBox" Content="Show the Tasks page when a task starts" />
+            <CheckBox x:Name="SystemTitleBarBox" Content="Use the system title bar instead of Packwright's" />
           </StackPanel>
         </Border>
 

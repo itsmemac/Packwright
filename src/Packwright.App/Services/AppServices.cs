@@ -124,8 +124,13 @@ public sealed class AppServices
         };
         // Each task reports its own state changes (started, finished, failed); log them as they happen.
         task.Changed += (_, _) => LogTaskChanges();
-        return Queue.Enqueue(task);
+        QueuedPackageTask queued = Queue.Enqueue(task);
+        JobQueued?.Invoke(queued);
+        return queued;
     }
+
+    /// <summary>Raised when the user starts a new job (not for tasks restored at startup).</summary>
+    public event Action<QueuedPackageTask>? JobQueued;
 
     private QueuedPackageTask? RestoreTask(PersistedPackageTask entry)
     {

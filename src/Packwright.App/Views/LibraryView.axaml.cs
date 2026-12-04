@@ -62,7 +62,11 @@ public partial class LibraryView : UserControl
         RefreshButton.Click += async (_, _) => await RefreshAsync();
         MoreFixMissing.Click += OnMoreFixMissing;
         MoreLookUpOnline.Click += OnMoreLookUpOnline;
-        SearchBox.TextChanged += (_, _) => ApplyFilters();
+        SearchBox.TextChanged += (_, _) =>
+        {
+            ApplyFilters();
+            SearchTextChanged?.Invoke(SearchBox.Text ?? string.Empty);
+        };
         ClearFiltersButton.Click += (_, _) => ClearFilters();
         foreach (ComboBox combo in new[] { FormatFilter, RegionFilter, GroupBox, SortBox })
             combo.SelectionChanged += (_, _) => { if (!_suppress) { PersistView(); ApplyFilters(); } };
@@ -140,6 +144,18 @@ public partial class LibraryView : UserControl
     }
 
     private void Status(string text) => StatusChanged?.Invoke(text);
+
+    /// <summary>The library search, so the search box in the title bar can drive it and follow it.</summary>
+    public string SearchText
+    {
+        get => SearchBox.Text ?? string.Empty;
+        set { if (SearchText != value) SearchBox.Text = value; }
+    }
+
+    public event Action<string>? SearchTextChanged;
+
+    /// <summary>Titles in the library, and how many the current search and filters show.</summary>
+    public (int Shown, int Total) Counts => (_shown.Count, _items.Count);
 
     // ---------------------------------------------------------------- layout and scanning
 

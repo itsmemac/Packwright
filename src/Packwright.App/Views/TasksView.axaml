@@ -1,5 +1,6 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:v="using:Packwright.App.Views"
              x:Class="Packwright.App.Views.TasksView">
   <Grid RowDefinitions="Auto,*,Auto">
     <DockPanel Margin="32,26,32,12">
@@ -47,8 +48,8 @@
                     <TextBlock Grid.Column="1" Text="{Binding Output}" FontSize="11" TextTrimming="CharacterEllipsis"
                                ToolTip.Tip="{Binding Output}" />
                   </Grid>
-                  <ProgressBar Minimum="0" Maximum="100" Value="{Binding Percent}" Foreground="{Binding BarBrush}"
-                               IsIndeterminate="{Binding Indeterminate}" Margin="0,10,0,4" />
+                  <v:ActivityBar Maximum="100" Value="{Binding Percent}" Foreground="{Binding BarBrush}" Track="{DynamicResource InputBg}"
+                                 IsIndeterminate="{Binding Indeterminate}" IsActive="{Binding Active}" Margin="0,10,0,4" />
                   <TextBlock Text="{Binding Message}" FontSize="11" Classes="muted" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
 

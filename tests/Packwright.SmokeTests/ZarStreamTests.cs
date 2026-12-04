@@ -97,6 +97,16 @@ internal static class ZarStreamTests
                 await Ps5ImageConversionService.ConvertAsync(exfat, fromExfat, Ps5ImageConversionTarget.ZArchive);
                 Check("the folder and its exFAT image give the same archive",
                     SameFile(fromFolder, fromExfat));
+
+                // The task list shows verify progress as sizes, so it must count bytes, not offset records.
+                var reports = new List<FfpfscProgress>();
+                await ZArchiveImage.VerifyAsync(fromFolder, new Recorder(reports));
+                FfpfscProgress[] blocks = reports.Where(report => report.Stage == "Verifying ZArchive blocks").ToArray();
+                long archive = new FileInfo(fromFolder).Length;
+                Check("verifying counts the data checked in bytes, up to the data size",
+                    blocks.Length > 0 && blocks[^1].BytesProcessed == blocks[^1].TotalBytes &&
+                    blocks[^1].TotalBytes > 1024 * 1024 && blocks[^1].TotalBytes <= archive &&
+                    blocks.Zip(blocks.Skip(1)).All(pair => pair.First.BytesProcessed <= pair.Second.BytesProcessed));
             }
         }
         finally
@@ -153,6 +163,12 @@ internal static class ZarStreamTests
         Write("Data2/x.bin", 4096, false);
         Directory.CreateDirectory(Path.Combine(root, "data", "empty"));
         return root;
+    }
+
+    // Records reports on the calling thread, in order (Progress<T> would post them later).
+    private sealed class Recorder(List<FfpfscProgress> reports) : IProgress<FfpfscProgress>
+    {
+        public void Report(FfpfscProgress value) => reports.Add(value);
     }
 
     private static bool SameFile(string a, string b) => File.ReadAllBytes(a).AsSpan().SequenceEqual(File.ReadAllBytes(b));

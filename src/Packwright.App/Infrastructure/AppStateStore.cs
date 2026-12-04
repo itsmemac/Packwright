@@ -77,6 +77,10 @@ public sealed class AppSettings
     public bool WindowHasPosition { get; set; }
     public int WindowX { get; set; }
     public int WindowY { get; set; }
+    /// <summary>Use the system's own title bar instead of Packwright's.</summary>
+    public bool SystemTitleBar { get; set; }
+    /// <summary>Switch to the Tasks page as soon as a task is started.</summary>
+    public bool OpenTasksOnStart { get; set; } = true;
     public string LibrarySortColumn { get; set; } = "Title";
     public bool LibrarySortAscending { get; set; } = true;
     /// <summary>Ordered sort keys ("Title:asc", "Size:desc") for multi-column sorting.</summary>
@@ -120,8 +124,12 @@ public sealed class AppSettings
     public bool OpenOutputAfterTask { get; set; }
     /// <summary>Where conversions and edits unpack their work files; empty is the system temporary folder.</summary>
     public string TempDirectory { get; set; } = string.Empty;
-    /// <summary>Keep work files next to the output instead, on the same drive.</summary>
-    public bool TempNextToOutput { get; set; }
+    /// <summary>Keep work files next to the output instead, on the same drive. On by default, so a big conversion does
+    /// not fill the system drive.</summary>
+    public bool TempNextToOutput { get; set; } = true;
+    /// <summary>True once the user has saved the Settings page, so <see cref="TempNextToOutput"/> is their own choice.
+    /// Settings from before 1.5.0 had it off without anyone choosing; those are switched on once.</summary>
+    public bool TempLocationChosen { get; set; }
 
     // Tasks workspace
     /// <summary>Remembered vertical split between the task list and the details panel.</summary>

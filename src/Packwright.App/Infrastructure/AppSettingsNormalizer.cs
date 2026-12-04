@@ -26,6 +26,11 @@ public static class AppSettingsNormalizer
     {
         settings ??= new AppSettings();
 
+        // Temporary files go next to the output unless the user chose otherwise (a folder of their own, or turning
+        // this off in Settings). Older settings files saved "off" as the plain default, so they get the new one.
+        if (!settings.TempLocationChosen && string.IsNullOrWhiteSpace(settings.TempDirectory))
+            settings.TempNextToOutput = true;
+
         settings.LibraryFolders = CleanPaths(settings.LibraryFolders);
         settings.RecentFolders = CleanList(settings.RecentFolders, 10);
         settings.ManualSources = CleanPaths(settings.ManualSources);

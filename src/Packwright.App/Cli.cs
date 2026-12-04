@@ -522,6 +522,7 @@ internal static class Cli
         public string Result { get; private set; } = string.Empty;
         private int _lastPercent = -1;
         private bool _lineOpen;
+        private readonly TransferRateMeter _meter = new();
 
         public void Report(PackageTaskProgress value)
         {
@@ -541,8 +542,19 @@ internal static class Cli
             if (percent < 0 || percent == _lastPercent) return;
             if (Console.IsErrorRedirected ? percent % 10 != 0 : false) return;
             _lastPercent = percent;
-            if (Console.IsErrorRedirected) Console.Error.WriteLine($"  {percent}%");
-            else Console.Error.Write($"\r{_stage}  {percent}%   ");
+            string speed = string.Empty;
+            if (value.TotalBytes > 0)
+            {
+                _meter.Update(value.Stage, value.CurrentBytes, value.TotalBytes, DateTime.UtcNow);
+                if (_meter.BytesPerSecond is { } rate)
+                {
+                    speed = $"  {TransferRateMeter.FormatRate(rate)}";
+                    if (_meter.Remaining(value.CurrentBytes, value.TotalBytes) is { } left)
+                        speed += $"  about {TransferRateMeter.FormatDuration(left)} left";
+                }
+            }
+            if (Console.IsErrorRedirected) Console.Error.WriteLine($"  {percent}%{speed}");
+            else Console.Error.Write($"\r{_stage}  {percent}%{speed}      ");
         }
 
         public void Finish()

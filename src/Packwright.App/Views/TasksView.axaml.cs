@@ -28,6 +28,7 @@ public partial class TasksView : UserControl
         public string Details { get; init; } = string.Empty;
         public IBrush BarBrush { get; init; } = Brushes.Transparent;
         public bool Indeterminate { get; init; }
+        public bool Active { get; init; }
         public IBrush StatusBackground { get; init; } = Brushes.Transparent;
         public IBrush StatusForeground { get; init; } = Brushes.White;
     }
@@ -46,6 +47,7 @@ public partial class TasksView : UserControl
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(400) };
     private string _signature = string.Empty;
     private readonly Dictionary<string, Bitmap?> _icons = [];
+    private readonly Dictionary<string, TransferRateMeter> _meters = [];
 
     private Bitmap? IconFor(string id, JobSpec? spec)
     {
@@ -113,6 +115,8 @@ public partial class TasksView : UserControl
     private void RefreshCore()
     {
         IReadOnlyList<QueuedPackageTask> tasks = _services.Queue.Tasks;
+        DateTime now = DateTime.UtcNow;
+        foreach (string gone in _meters.Keys.Where(id => tasks.All(task => task.Id != id)).ToList()) _meters.Remove(gone);
         var rows = tasks.Select(task =>
         {
             double percent = task.Status == PackageTaskStatus.Completed ? 1d : task.Progress.TaskPercent;
@@ -129,7 +133,19 @@ public partial class TasksView : UserControl
                 long total = task.Progress.TotalBytes, done = Math.Clamp(task.Progress.CurrentBytes, 0, total);
                 string Size(long bytes) => Packwright.Core.Services.Ps5LibraryHealth.FormatBytes(bytes);
                 message += $"  ·  {Size(done)} done  ·  {Size(total - done)} left  ·  {Size(total)} total";
+
+                // How fast it is going and about how long the step has left, once there is enough to tell.
+                if (!_meters.TryGetValue(task.Id, out TransferRateMeter? meter)) _meters[task.Id] = meter = new TransferRateMeter();
+                meter.Update(stage, done, total, now);
+                if (meter.BytesPerSecond is { } rate)
+                {
+                    message += $"  ·  {TransferRateMeter.FormatRate(rate)}";
+                    if (meter.Remaining(done, total) is { } left)
+                        message += $"  ·  about {TransferRateMeter.FormatDuration(left)} left" +
+                                   (task.Progress.TotalSteps > 1 ? " in this step" : string.Empty);
+                }
             }
+            else _meters.Remove(task.Id);
             if (current.Length > 0) message = (message + "  " + current).Trim();
             string details = task.Failure is { } failure
                 ? failure.Message
@@ -151,6 +167,7 @@ public partial class TasksView : UserControl
                 Icon = IconFor(task.Id, spec),
                 BarBrush = statusForeground,
                 Indeterminate = starting,
+                Active = task.Status is PackageTaskStatus.Running or PackageTaskStatus.Cancelling,
                 StatusBackground = statusBackground,
                 StatusForeground = statusForeground,
                 Id = task.Id,

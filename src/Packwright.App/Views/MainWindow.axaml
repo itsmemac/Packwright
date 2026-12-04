@@ -76,8 +76,66 @@
     </Border>
 
     <!-- Content -->
-    <Grid Grid.Column="1" RowDefinitions="*,Auto">
-      <Panel>
+    <Grid Grid.Column="1" RowDefinitions="Auto,*,Auto">
+      <!-- Title bar: page name, search, running tasks and the window buttons. Empty space moves the window. -->
+      <Border x:Name="TitleStrip" Height="44" Background="{DynamicResource AppBg}"
+              BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
+        <Panel>
+          <Grid ColumnDefinitions="*,Auto">
+            <!-- Page name on the left, search in the middle, running tasks on the right. Centred with two equal sides. -->
+            <Grid x:Name="TitleGrid" ColumnDefinitions="*,Auto,*" Margin="20,0,12,0">
+              <StackPanel x:Name="PageHeading" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center" IsHitTestVisible="False">
+                <TextBlock x:Name="PageTitle" Text="Library" FontWeight="SemiBold" FontSize="14" VerticalAlignment="Center" />
+                <TextBlock x:Name="PageSummary" Classes="muted" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+              </StackPanel>
+
+              <TextBox x:Name="TitleSearch" Grid.Column="1" Classes="titlesearch" Width="360" Margin="16,0" VerticalAlignment="Center"
+                       Watermark="Search the library">
+                <TextBox.InnerLeftContent>
+                  <Path Classes="icon" Width="14" Height="14" Stretch="Uniform" Margin="10,0,2,0" VerticalAlignment="Center"
+                        Data="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z" />
+                </TextBox.InnerLeftContent>
+                <TextBox.InnerRightContent>
+                  <Border x:Name="SearchKey" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="4" Padding="5,0" Margin="0,0,8,0"
+                          VerticalAlignment="Center">
+                    <TextBlock x:Name="SearchKeyText" Text="Ctrl K" Classes="muted" FontSize="10" />
+                  </Border>
+                </TextBox.InnerRightContent>
+              </TextBox>
+
+              <StackPanel x:Name="TitleRight" Grid.Column="2" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                <Button x:Name="TaskChip" Classes="taskchip" IsVisible="False" VerticalAlignment="Center" ToolTip.Tip="Open Tasks">
+                  <StackPanel Orientation="Horizontal" Spacing="7">
+                    <Ellipse Classes="pulse" Width="7" Height="7" Fill="{DynamicResource Success}" VerticalAlignment="Center" />
+                    <TextBlock x:Name="TaskChipText" FontSize="11" VerticalAlignment="Center" />
+                  </StackPanel>
+                </Button>
+                <Button x:Name="SearchIconButton" Classes="caption" Width="36" IsVisible="False" ToolTip.Tip="Search the library (Ctrl+K)">
+                  <Path Classes="icon" Width="16" Height="16" Stretch="Uniform"
+                        Data="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z" />
+                </Button>
+              </StackPanel>
+            </Grid>
+
+            <StackPanel x:Name="CaptionButtons" Grid.Column="1" Orientation="Horizontal">
+              <Button x:Name="MinimizeButton" Classes="caption" ToolTip.Tip="Minimise">
+                <Path Classes="caption" Data="M0,5.5 H10" />
+              </Button>
+              <Button x:Name="MaximizeButton" Classes="caption" ToolTip.Tip="Maximise">
+                <Path x:Name="MaximizeIcon" Classes="caption" Data="M0.5,0.5 H9.5 V9.5 H0.5 Z" />
+              </Button>
+              <Button x:Name="CloseButton" Classes="caption close" ToolTip.Tip="Close">
+                <Path Classes="caption" Data="M0,0 L10,10 M10,0 L0,10" />
+              </Button>
+            </StackPanel>
+          </Grid>
+          <!-- How far the running tasks have got, along the top edge. -->
+          <v:ActivityBar x:Name="TaskLine" Height="2" Radius="0" VerticalAlignment="Top" IsVisible="False"
+                         Foreground="{DynamicResource Accent}" IsHitTestVisible="False" />
+        </Panel>
+      </Border>
+
+      <Panel Grid.Row="1">
         <v:LibraryView x:Name="LibraryPane" />
         <v:ToolsView x:Name="ToolsPane" IsVisible="False" />
         <v:TasksView x:Name="TasksPane" IsVisible="False" />
@@ -86,7 +144,7 @@
         <v:SettingsView x:Name="SettingsPane" IsVisible="False" />
         <v:AboutView x:Name="AboutPane" IsVisible="False" />
       </Panel>
-      <Border Grid.Row="1" Classes="panel" BorderThickness="0,1,0,0" Padding="18,7">
+      <Border Grid.Row="2" Classes="panel" BorderThickness="0,1,0,0" Padding="18,7">
         <DockPanel>
           <Button x:Name="AuthorLink" DockPanel.Dock="Right" Classes="ghost" Padding="8,2" Margin="14,-3,-8,-3"
                   ToolTip.Tip="github.com/itsmemac/Packwright">
@@ -99,7 +157,6 @@
           <Button x:Name="UpdateLink" DockPanel.Dock="Right" Classes="ghost" Padding="8,2" Margin="14,-3,0,-3" IsVisible="False">
             <TextBlock x:Name="UpdateLinkText" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource Accent}" />
           </Button>
-          <TextBlock x:Name="TaskSummary" DockPanel.Dock="Right" Classes="muted" FontSize="12" />
           <TextBlock x:Name="StatusText" Text="Ready" Classes="muted" FontSize="12" TextTrimming="CharacterEllipsis" />
         </DockPanel>
       </Border>
