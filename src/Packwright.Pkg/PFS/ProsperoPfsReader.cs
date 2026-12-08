@@ -3,6 +3,7 @@
 //
 // PFS image structures, builder and reader primitives.
 #nullable disable
+using System.Buffers.Binary;
 using LibProsperoPkg.Util;
 using System;
 using System.Collections.Generic;
@@ -292,32 +293,31 @@ public class ProsperoPfsReader
             {
                 throw new Exception("Unsigned PFS images probably shouldn't have noncontiguous blocks");
             }
-            blocks = new int[dinodes[dinode].Blocks];
-            var remainingBlocks = (long)dinodes[dinode].Blocks;
-            var sigsPerBlock = hdr.BlockSize / 36;
-            for (int i = 0; i < 12 && i < remainingBlocks; i++)
+            if (dinodes[dinode].Blocks > int.MaxValue)
+                throw new InvalidDataException($"Inode {dinode} has too many blocks to index.");
+            blocks = new int[(int)dinodes[dinode].Blocks];
+            int next = 0;
+            foreach (int block in dinodes[dinode].DirectBlocks)
             {
-                blocks[i] = dinodes[dinode].DirectBlocks[i];
+                if (next == blocks.Length) break;
+                ValidateBlockPointer(block, dinode);
+                blocks[next++] = block;
             }
 
-            var bufferedReader = new BufferedMemoryReader(reader, 0x10000);
-            remainingBlocks -= 12;
-            long blockIndexOffset = 12;
-            for (int i = 0; i < remainingBlocks && i < sigsPerBlock; i++)
+            // Each signed 32-bit index entry is a 32-byte signature followed by a 4-byte block
+            // pointer. Large files can use triple-indirect blocks (and the inode has five levels).
+            // Walking past the end of the double-indirect table instead reads unrelated PFS data.
+            int entriesPerBlock = checked((int)(hdr.BlockSize / 36));
+            if (entriesPerBlock == 0)
+                throw new InvalidDataException("The PFS block is too small for signed block pointers.");
+            byte[][] indexBuffers = new byte[dinodes[dinode].IndirectBlocks.Count][];
+            for (int level = 1; next < blocks.Length && level <= indexBuffers.Length; level++)
             {
-                bufferedReader.Read(dinodes[dinode].IndirectBlocks[0] * hdr.BlockSize + (i * 36) + 32, out blocks[i + blockIndexOffset]);
+                int indexBlock = dinodes[dinode].IndirectBlocks[level - 1];
+                ReadIndirectBlocks(indexBlock, level, dinode, blocks, ref next, entriesPerBlock, indexBuffers);
             }
-            remainingBlocks -= sigsPerBlock;
-            blockIndexOffset += sigsPerBlock;
-            for (int j = 0; j * sigsPerBlock < remainingBlocks; j++)
-            {
-                bufferedReader.Read(dinodes[dinode].IndirectBlocks[1] * hdr.BlockSize + (j * 36) + 32, out int indirectBlockOffset);
-                for (int i = 0; i < sigsPerBlock && i + (j * sigsPerBlock) < remainingBlocks; i++)
-                {
-                    bufferedReader.Read(indirectBlockOffset * hdr.BlockSize + (i * 36) + 32, out blocks[i + blockIndexOffset]);
-                }
-                blockIndexOffset += sigsPerBlock;
-            }
+            if (next != blocks.Length)
+                throw new InvalidDataException($"Inode {dinode} has {blocks.Length} data blocks but only {next} block pointers.");
             bool contiguous = true;
             for (int i = 1; i < blocks.Length; i++)
             {
@@ -342,5 +342,30 @@ public class ProsperoPfsReader
             flags = dinodes[dinode].Flags,
             blockSize = (int)hdr.BlockSize
         };
+    }
+
+    private void ReadIndirectBlocks(int indexBlock, int level, uint dinode, int[] blocks, ref int next,
+        int entriesPerBlock, byte[][] buffers)
+    {
+        ValidateBlockPointer(indexBlock, dinode);
+        if (indexBlock == 0)
+            throw new InvalidDataException($"Inode {dinode} has a missing level-{level} indirect block.");
+        byte[] buffer = buffers[level - 1] ??= new byte[checked((int)hdr.BlockSize)];
+        reader.Read(checked((long)indexBlock * hdr.BlockSize), buffer, 0, buffer.Length);
+        for (int i = 0; i < entriesPerBlock && next < blocks.Length; i++)
+        {
+            int pointer = BinaryPrimitives.ReadInt32LittleEndian(buffer.AsSpan(i * 36 + 32, 4));
+            ValidateBlockPointer(pointer, dinode);
+            if (level == 1)
+                blocks[next++] = pointer;
+            else
+                ReadIndirectBlocks(pointer, level - 1, dinode, blocks, ref next, entriesPerBlock, buffers);
+        }
+    }
+
+    private void ValidateBlockPointer(int block, uint dinode)
+    {
+        if (block < 0 || block >= hdr.Ndblock)
+            throw new InvalidDataException($"Inode {dinode} points outside the PFS image at block {block} (block count {hdr.Ndblock}).");
     }
 }
