@@ -244,16 +244,16 @@ Packwright can check GitHub for a newer version. It asks once, **About > Check f
 Everything heavy can also run without the window, for scripts and servers. On Windows use `packwright.cmd` (installed beside `Packwright.exe`) so the prompt waits for the result; on Linux the packages add a `packwright` command (with the AppImage, run `./<file>.AppImage <command>`), and on macOS run `/Applications/Packwright.app/Contents/MacOS/Packwright`.
 
 ```
-packwright info "D:\Games\PS5\Quake\PPSA01880-app0.zar"
+packwright info "D:\Games\PS5\Starlight Courier\PPSA99101-app0.zar"
 packwright scan D:\Games\PS5 --csv -o library.csv      # or --json
 packwright health D:\Games\PS5 --md                     # exit code 1 when a real problem is found
 packwright verify game.ffpkg
 packwright extract game.pkg -o out-folder --passcode 00000000000000000000000000000000
 packwright convert dump-folder --to ffpfsc --level 9
 packwright convert game.zar --to exfat --preset "exFAT image with AMPR index"
-packwright merge "D:\Downloads\EP1004-PPSA01547_00-GRANDTHEFTAUTO00_0.pkg"   # join a package downloaded in parts
-packwright merge D:\Downloads\GTA --in-place                                  # add the parts onto part 0, deleting each one
-packwright merge D:\Downloads\GTA --check                                     # only check that the parts are complete
+packwright merge "D:\Downloads\UP9999-PPSA99101_00-STARLIGHTCOURIER_0.pkg"   # join a package downloaded in parts
+packwright merge D:\Downloads\StarlightCourier --in-place                     # add the parts onto part 0, deleting each one
+packwright merge D:\Downloads\StarlightCourier --check                        # only check that the parts are complete
 packwright send big.pkg --to "My PS5" --folder /data/games     # FTP; add --install to let the console download a .pkg
 packwright consoles                                       # the consoles saved in Settings
 packwright help

@@ -36,7 +36,7 @@ public static class Ps5TitleDatabase
         return client;
     }
 
-    /// <summary>The entries for a Title ID such as PPSA01880 (or PPSA01880_00). Empty when the title is not in the list.</summary>
+    /// <summary>The entries for a Title ID such as PPSA12345 (or PPSA12345_00). Empty when the title is not in the list.</summary>
     public static async Task<IReadOnlyList<DbTitle>> LookupAsync(string titleId, string cacheDirectory,
         CancellationToken cancellationToken = default)
     {
