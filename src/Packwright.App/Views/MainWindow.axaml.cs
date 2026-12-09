@@ -305,7 +305,7 @@ public partial class MainWindow : Window
 
     private void OnDrop(object? sender, DragEventArgs e)
     {
-        IStorageItem? item = e.Data.GetFiles()?.FirstOrDefault();
+        IStorageItem? item = e.DataTransfer.TryGetFile();
         if (item?.TryGetLocalPath() is { } path)
             AppServices.Instance.RequestToolsSource(path);
     }

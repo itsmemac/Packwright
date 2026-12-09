@@ -54,8 +54,9 @@ public partial class SettingsView : UserControl
         if (OperatingSystem.IsWindows())
         {
             UpdateShellStatus();
-            InstallShellButton.Click += (_, _) => ToggleShell(install: true);
-            RemoveShellButton.Click += (_, _) => ToggleShell(install: false);
+            // checked again inside: the platform analyzer does not carry the check above into the handlers
+            InstallShellButton.Click += (_, _) => { if (OperatingSystem.IsWindows()) ToggleShell(install: true); };
+            RemoveShellButton.Click += (_, _) => { if (OperatingSystem.IsWindows()) ToggleShell(install: false); };
         }
         ExportButton.Click += async (_, _) => await ExportAsync();
         ImportButton.Click += async (_, _) => await ImportAsync();

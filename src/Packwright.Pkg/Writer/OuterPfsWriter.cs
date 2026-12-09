@@ -308,7 +308,7 @@ public sealed class OuterPfsWriter : IDisposable
         for (int i = 0; i < names.Length; i++)
         {
             BinaryPrimitives.WriteUInt64LittleEndian(b.AsSpan(0x40 + i * 16), FlatPathTable.HashPath(names[i]));
-            BinaryPrimitives.WriteUInt64LittleEndian(b.AsSpan(0x48 + i * 16), (ulong)(3 + i) | ((ulong)i << 40));
+            BinaryPrimitives.WriteUInt64LittleEndian(b.AsSpan(0x48 + i * 16), (uint)(3 + i) | ((ulong)(uint)i << 40));
         }
         return b;
     }

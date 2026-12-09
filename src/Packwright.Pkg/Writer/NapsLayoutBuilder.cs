@@ -85,7 +85,7 @@ public static class NapsLayoutBuilder
         byte[] layout = new byte[total];
 
         ulong word0 = (ulong)(fileSlots - 1) | (2UL << 24) | ((ulong)numUBlocks << 32);
-        ulong word1 = (ulong)outerBlocks | ((ulong)(records.Count - 2) << 24);
+        ulong word1 = (uint)outerBlocks | ((ulong)(uint)(records.Count - 2) << 24);
         BinaryPrimitives.WriteUInt64LittleEndian(layout, word0);
         BinaryPrimitives.WriteUInt64LittleEndian(layout.AsSpan(8), word1);
         // The outer-block records (8 bytes each) are zero in debug packages.
