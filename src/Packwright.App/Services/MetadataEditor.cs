@@ -214,7 +214,7 @@ public static class MetadataEditor
     private static byte[] IconTextureFor(byte[] png)
     {
         try { return Ps5DdsEncoder.EncodePng(png); }
-        catch (Exception ex) when (ex is SixLabors.ImageSharp.ImageFormatException or NotSupportedException or ArgumentException)
+        catch (Exception ex) when (ex is InvalidDataException or NotSupportedException or ArgumentException)
         {
             throw new InvalidDataException("The icon is not a picture Packwright can read.", ex);
         }

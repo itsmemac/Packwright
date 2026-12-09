@@ -6,7 +6,9 @@
     <LangVersion>latest</LangVersion>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="BCnEncoder.Net.ImageSharp" Version="1.1.3" />
+    <PackageReference Include="BCnEncoder.Net" Version="2.3.0" />
+    <!-- The same version Avalonia ships, so the app carries one copy of Skia. -->
+    <PackageReference Include="SkiaSharp" Version="2.88.9" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Packwright.Containers\Packwright.Containers.csproj" />

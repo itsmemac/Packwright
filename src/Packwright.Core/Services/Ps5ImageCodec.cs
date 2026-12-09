@@ -1,9 +1,8 @@
+using System.Runtime.InteropServices;
 using BCnEncoder.Decoder;
-using BCnEncoder.ImageSharp;
+using BCnEncoder.Shared;
 using Packwright.Core.Models;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.PixelFormats;
-using SixLabors.ImageSharp.Processing;
+using SkiaSharp;
 
 namespace Packwright.Core.Services;
 
@@ -11,13 +10,8 @@ public static class Ps5ImageCodec
 {
     public static byte[] DecodeDdsToPng(Stream ddsStream)
     {
-        ArgumentNullException.ThrowIfNull(ddsStream);
-        if (!ddsStream.CanRead) throw new ArgumentException("The DDS stream must be readable.", nameof(ddsStream));
-        var decoder = new BcDecoder();
-        using Image<Rgba32> image = decoder.DecodeToImageRgba32(ddsStream);
-        using var output = new MemoryStream();
-        image.SaveAsPng(output);
-        return output.ToArray();
+        (byte[] rgba, int width, int height) = DecodeDdsToRgba(ddsStream);
+        return EncodePng(rgba, width, height);
     }
 
     /// <summary>
@@ -28,11 +22,10 @@ public static class Ps5ImageCodec
     {
         ArgumentNullException.ThrowIfNull(ddsStream);
         if (!ddsStream.CanRead) throw new ArgumentException("The DDS stream must be readable.", nameof(ddsStream));
-        var decoder = new BcDecoder();
-        using Image<Rgba32> image = decoder.DecodeToImageRgba32(ddsStream);
-        byte[] rgba = new byte[checked(image.Width * image.Height * 4)];
-        image.CopyPixelDataTo(rgba);
-        return (rgba, image.Width, image.Height);
+        var pixels = new BcDecoder().Decode2D(ddsStream);
+        var colors = new ColorRgba32[checked(pixels.Width * pixels.Height)];
+        pixels.Span.CopyTo(colors);
+        return (MemoryMarshal.AsBytes(colors.AsSpan()).ToArray(), pixels.Width, pixels.Height);
     }
 
     /// <summary>
@@ -43,19 +36,76 @@ public static class Ps5ImageCodec
     public static Ps5ImageData? DecodePngToRgba(byte[] pngBytes, int width, int height)
     {
         if (pngBytes is null || pngBytes.Length == 0 || width <= 0 || height <= 0) return null;
+        using SKBitmap? source = Decode(pngBytes, SKAlphaType.Unpremul);
+        if (source is null) return null;
+        if (source.Width == width && source.Height == height) return Ps5ImageData.FromRgba(ReadRgba(source), width, height);
+        // Resized with premultiplied alpha so transparent edges do not bleed their hidden colour.
+        var premultipliedInfo = new SKImageInfo(source.Width, source.Height, SKColorType.Rgba8888, SKAlphaType.Premul);
+        using SKBitmap premultiplied = new(premultipliedInfo);
+        using (SKPixmap pixels = source.PeekPixels())
+            if (!pixels.ReadPixels(premultipliedInfo, premultiplied.GetPixels(), premultiplied.RowBytes, 0, 0)) return null;
+        using SKBitmap? resized = premultiplied.Resize(
+            new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul), SKFilterQuality.High);
+        if (resized is null || resized.Width != width || resized.Height != height) return null;
+        return Ps5ImageData.FromRgba(ReadRgba(resized), width, height);
+    }
+
+    /// <summary>Decodes a picture (PNG, JPEG, WebP, ...) to straight-alpha RGBA.</summary>
+    /// <exception cref="InvalidDataException">The bytes are not a picture Packwright can read.</exception>
+    public static (byte[] Rgba, int Width, int Height) DecodeToRgba(byte[] imageBytes)
+    {
+        ArgumentNullException.ThrowIfNull(imageBytes);
+        using SKBitmap bitmap = Decode(imageBytes, SKAlphaType.Unpremul)
+            ?? throw new InvalidDataException("This is not a picture Packwright can read.");
+        return (ReadRgba(bitmap), bitmap.Width, bitmap.Height);
+    }
+
+    /// <summary>Encodes straight-alpha RGBA pixels as a PNG.</summary>
+    public static byte[] EncodePng(byte[] rgba, int width, int height)
+    {
+        if (width <= 0 || height <= 0) throw new ArgumentOutOfRangeException(nameof(width), "Invalid image size.");
+        if (rgba.Length < checked(width * height * 4)) throw new ArgumentException("The pixel buffer is too small.", nameof(rgba));
+        var info = new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Unpremul);
+        using var bitmap = new SKBitmap(info);
+        CopyRows(rgba, width * 4, bitmap.GetPixels(), bitmap.RowBytes, height);
+        using SKData data = bitmap.Encode(SKEncodedImageFormat.Png, 100)
+            ?? throw new InvalidOperationException("The picture could not be saved as PNG.");
+        return data.ToArray();
+    }
+
+    private static SKBitmap? Decode(byte[] bytes, SKAlphaType alphaType)
+    {
+        using var data = SKData.CreateCopy(bytes);
+        using SKCodec? codec = SKCodec.Create(data);
+        if (codec is null) return null;
+        var info = new SKImageInfo(codec.Info.Width, codec.Info.Height, SKColorType.Rgba8888, alphaType);
+        if (info.Width <= 0 || info.Height <= 0) return null;
+        var bitmap = new SKBitmap(info);
+        SKCodecResult result = codec.GetPixels(info, bitmap.GetPixels());
+        if (result is SKCodecResult.Success or SKCodecResult.IncompleteInput) return bitmap;
+        bitmap.Dispose();
+        return null;
+    }
+
+    // Straight-alpha RGBA rows without padding, whatever the bitmap's own alpha type and row length.
+    private static byte[] ReadRgba(SKBitmap bitmap)
+    {
+        int width = bitmap.Width, height = bitmap.Height;
+        var info = new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Unpremul);
+        byte[] rgba = new byte[checked(width * height * 4)];
+        GCHandle pin = GCHandle.Alloc(rgba, GCHandleType.Pinned);
         try
         {
-            using Image<Rgba32> image = Image.Load<Rgba32>(pngBytes);
-            image.Mutate(context => context.Resize(width, height));
-            byte[] rgba = new byte[checked(width * height * 4)];
-            image.CopyPixelDataTo(rgba);
-            return Ps5ImageData.FromRgba(rgba, width, height);
+            using SKPixmap pixmap = bitmap.PeekPixels();
+            if (!pixmap.ReadPixels(info, pin.AddrOfPinnedObject(), width * 4, 0, 0))
+                throw new InvalidDataException("The picture's pixels could not be read.");
         }
-        catch (Exception ex) when (ex is SixLabors.ImageSharp.InvalidImageContentException
-            or SixLabors.ImageSharp.UnknownImageFormatException
-            or NotSupportedException or ArgumentException or InvalidOperationException)
-        {
-            return null;
-        }
+        finally { pin.Free(); }
+        return rgba;
+    }
+
+    private static void CopyRows(byte[] rgba, int rowLength, nint pixels, int rowBytes, int height)
+    {
+        for (int y = 0; y < height; y++) Marshal.Copy(rgba, y * rowLength, pixels + y * rowBytes, rowLength);
     }
 }

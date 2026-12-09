@@ -1,6 +1,4 @@
 using System.Buffers.Binary;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.PixelFormats;
 
 namespace Packwright.Core.Services;
 
@@ -16,13 +14,11 @@ public static class Ps5DdsEncoder
 
     private static readonly int[] Weights = [0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64];
 
+    /// <exception cref="InvalidDataException">The bytes are not a picture Packwright can read.</exception>
     public static byte[] EncodePng(byte[] png)
     {
-        ArgumentNullException.ThrowIfNull(png);
-        using Image<Rgba32> image = Image.Load<Rgba32>(png);
-        byte[] rgba = new byte[checked(image.Width * image.Height * 4)];
-        image.CopyPixelDataTo(rgba);
-        return EncodeRgba(rgba, image.Width, image.Height);
+        (byte[] rgba, int width, int height) = Ps5ImageCodec.DecodeToRgba(png);
+        return EncodeRgba(rgba, width, height);
     }
 
     public static byte[] EncodeRgba(byte[] rgba, int width, int height)

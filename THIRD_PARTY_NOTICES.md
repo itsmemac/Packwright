@@ -94,6 +94,7 @@ format that follow the reference implementation, and were checked against archiv
 
 - **SkiaSharp** (MIT License, Copyright (c) Microsoft Corporation and contributors) with the **Skia**
   graphics library (BSD 3-Clause, Copyright (c) 2011 Google Inc.): `third-party/licenses/Skia-BSD-3-Clause.txt`.
+  Packwright also uses it directly to read, write and resize PNG pictures.
 - **HarfBuzzSharp** (MIT License) with **HarfBuzz** (Old MIT License, Copyright (c) the HarfBuzz authors).
 - **ANGLE** (`av_libglesv2.dll`, BSD 3-Clause, Copyright 2018 The ANGLE Project Authors):
   `third-party/licenses/ANGLE-BSD-3-Clause.txt`.
@@ -107,12 +108,6 @@ format that follow the reference implementation, and were checked against archiv
   Authors, licensed under the SIL Open Font License 1.1 (`third-party/licenses/Inter-OFL-1.1.txt`).
 - The application icon is original to this project.
 
-## SixLabors ImageSharp
-
-ImageSharp (used through BCnEncoder.Net.ImageSharp) is licensed under the Six Labors Split License.
-This project is open source, and ImageSharp is also a transitive dependency here, so ImageSharp is used
-under the Apache License 2.0 (`third-party/licenses/Apache-2.0.txt`). 
-
 ## DarkUI
 
 Earlier Windows-only versions of the original application were built on DarkUI (MIT License,
@@ -121,8 +116,9 @@ this project.
 
 ## BCnEncoder.Net
 
-BCnEncoder.Net (and BCnEncoder.Net.ImageSharp) is distributed under the MIT License. It is used to
-decode the BC7 textures of PS5 artwork for display. https://github.com/Nominom/BCnEncoder.NET
+BCnEncoder.Net is distributed under the MIT License. It is used to decode the BC7 textures of PS5
+artwork for display. https://github.com/Nominom/BCnEncoder.NET It brings in
+**CommunityToolkit.HighPerformance** (MIT License, Copyright (c) .NET Foundation and Contributors).
 
 ## PlayStation-Titles (title list, downloaded on request)
 
@@ -145,7 +141,8 @@ document and handle these formats:
 ## MIT License text
 
 This text applies to every component above that is marked "MIT License" (Avalonia
-UI, ZstdSharp.Port, BCnEncoder.Net, DarkUI and the PlayStation-Titles list), each with the
+UI, SkiaSharp, ZstdSharp.Port, BCnEncoder.Net, CommunityToolkit.HighPerformance, DarkUI and the
+PlayStation-Titles list), each with the
 copyright notice given for it in its own section.
 
 ```

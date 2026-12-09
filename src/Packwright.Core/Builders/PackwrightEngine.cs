@@ -121,7 +121,7 @@ internal static class PackwrightEngine
                 files.Add(new PkgSourceFile(dds, texture.Length, () => new MemoryStream(texture, writable: false)));
                 options.Log?.Invoke($"Generated {dds} from {png}.");
             }
-            catch (Exception ex) when (ex is SixLabors.ImageSharp.ImageFormatException or NotSupportedException or ArgumentException or InvalidOperationException)
+            catch (Exception ex) when (ex is InvalidDataException or NotSupportedException or ArgumentException or InvalidOperationException)
             {
                 options.Log?.Invoke($"warning: {png} could not be converted to a texture ({ex.Message}); the package carries no {name}.dds.");
             }

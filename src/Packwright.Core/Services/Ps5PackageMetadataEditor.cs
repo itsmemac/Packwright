@@ -40,7 +40,7 @@ public static class Ps5PackageMetadataEditor
                 {
                     replacements[0x1200] = iconPng;
                     try { replacements[0x1280] = Ps5DdsEncoder.EncodePng(iconPng); }
-                    catch (Exception ex) when (ex is SixLabors.ImageSharp.ImageFormatException or NotSupportedException or ArgumentException)
+                    catch (Exception ex) when (ex is InvalidDataException or NotSupportedException or ArgumentException)
                     {
                         throw new InvalidDataException("The icon is not a picture Packwright can read.", ex);
                     }

@@ -14,6 +14,11 @@ RUN dotnet publish src/Packwright.App/Packwright.App.csproj -c Release -r linux-
 
 FROM jlesage/baseimage-gui:debian-12-v4
 
+# The base image is rebuilt only now and then: take Debian's security updates (glibc, util-linux, ...) at build time.
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends \
+ && rm -rf /var/lib/apt/lists/*
+
 # Libraries the Linux build needs (the same ones the .deb package depends on), plus fonts.
 # libxi6 (XInput2) is on every desktop but not in the base image: without it Avalonia falls back to core X events,
 # loses the right-button release and never opens context menus. libxrandr2 and libxcursor1 are the other X
