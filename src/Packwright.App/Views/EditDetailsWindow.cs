@@ -18,7 +18,7 @@ public sealed record EditOutcome(EditTarget Target, MetadataEdit? Edit, string O
 
 /// <summary>
 /// Lets the user fill in or correct what the library shows for an item: title, IDs, version, required
-/// firmware, category and icon. They can be kept in the library only, or written into the file itself
+/// firmware, category, icon, background pictures and music. They can be kept in the library only, or written into the file itself
 /// (or a new copy of it).
 /// </summary>
 public sealed class EditDetailsWindow : Window
@@ -74,6 +74,7 @@ public sealed class EditDetailsWindow : Window
     private readonly Button _autofill;
     private readonly TextBlock _autofillNote = new() { Classes = { "muted" }, TextWrapping = TextWrapping.Wrap, FontSize = 12 };
     private readonly TextBlock _modeNote = new() { Classes = { "muted" }, TextWrapping = TextWrapping.Wrap };
+    private readonly MediaSlot _background0 = new(picture: true), _background1 = new(picture: true), _music = new(picture: false);
     private byte[]? _newIcon;
     private bool _removeIcon;
     private EditOutcome? _outcome;
@@ -182,6 +183,17 @@ public sealed class EditDetailsWindow : Window
         Add("Created", _created);
         Add("Tool version", _toolVersion);
         Add("Features", BuildFeatures(game), wide: true);
+        foreach (MediaSlot slotControl in new[] { _background0, _background1, _music })
+            slotControl.Choose.Click += async (_, _) => await ChooseMediaAsync(slotControl);
+        ToolTip.SetTip(_background0, "sce_sys/pic0.png. Any picture works: it is fitted to 3840x2160, and the texture (.dds) is made from it.");
+        ToolTip.SetTip(_background1, "sce_sys/pic1.png. Any picture works: it is fitted to 3840x2160, and the texture (.dds) is made from it.");
+        ToolTip.SetTip(_music, "sce_sys/snd0.at9, the music on the title's home screen. It must already be an ATRAC9 (.at9) file.");
+        Add("Background", _background0);
+        Add("Background 1", _background1);
+        Add("Music (.at9)", _music, wide: true);
+        if (game.SourceKind == Ps5SourceKind.Ps5Package)
+            _mode.ItemsSource = _mode.ItemsSource!.Cast<string>().Append("Change the package directly (no copy, for very large packages)").ToArray();
+        _mode.SelectedIndex = 0;
         Add("Apply to", _mode, wide: true);
         _mode.SelectionChanged += (_, _) => UpdateModeNote();
         UpdateModeNote();
@@ -594,17 +606,21 @@ public sealed class EditDetailsWindow : Window
         {
             1 => "Write into the file",
             2 => "Write a new copy...",
+            3 => "Change the package",
             _ => "Save in library"
         };
         _modeNote.Text = _mode.SelectedIndex switch
         {
             1 => _item.Game.SourceKind == Ps5SourceKind.Ps5Package
-                ? "The package is unpacked, changed and rebuilt as a debug package (FPKG), as a queued task. This needs free " +
-                  "space for a temporary copy and works only for packages Packwright can read (not retail or encrypted ones). " +
-                  "The builder sets the required firmware from the game's SDK, so a firmware edit does not stick on packages."
+                ? "As a queued task, the package is copied with new metadata and the copy replaces it; the game data is not rebuilt. " +
+                  "This needs free space for the copy and works only for debug packages (FPKG), not retail ones. Patch packages and a " +
+                  "changed Content ID need a full rebuild, which takes longer and more space. In a rebuild the builder sets the required firmware from the game's SDK, so a firmware edit does not stick on packages."
                 : "The change is made as a queued task: images are rebuilt beside the original and swapped in only after " +
                   "they verify.",
-            2 => "Same as above, but the original is left untouched and the result goes to a new file.",
+            2 => "The original is left untouched and the result goes to a new file.",
+            3 => "Only the metadata at the end of the package is written again, inside the file itself. It is quick and needs almost " +
+                 "no free space, but there is no second copy: keep a backup of anything you cannot replace. If it is cut off, " +
+                 "Packwright puts the old data back the next time it starts. Not for patch or retail packages, or a new Content ID.",
             _ => "Only Packwright's library shows these values. The file itself is NOT changed: to update the " +
                  "file, choose \"Write into the file itself\" (or a new copy) above."
         };
@@ -643,8 +659,87 @@ public sealed class EditDetailsWindow : Window
         }
     }
 
+    private async Task ChooseMediaAsync(MediaSlot slot)
+    {
+        string? file = await Dialogs.PickFileAsync(this, slot.IsPicture ? "Choose a background picture" : "Choose the music",
+            slot.IsPicture ? ["*.png", "*.jpg", "*.jpeg", "*.bmp", "*.webp", "*.dds"] : ["*.at9"]);
+        if (file is null) return;
+        slot.Choose.IsEnabled = false;
+        try
+        {
+            Bitmap? preview = await Task.Run(() =>
+            {
+                byte[] data = File.ReadAllBytes(file);
+                if (slot.IsPicture) return Bitmap.DecodeToWidth(new MemoryStream(Ps5TitleMedia.BackgroundPng(data)), 160);
+                if (!Ps5TitleMedia.IsAtrac9(data)) throw new InvalidDataException("It is not an ATRAC9 (.at9) file. Convert the music to ATRAC9 first.");
+                return null;
+            });
+            slot.Set(file, preview);
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            await Dialogs.ShowMessageAsync(this, "Edit details", $"{Path.GetFileName(file)} cannot be used: {ex.Message}");
+        }
+        finally
+        {
+            slot.Choose.IsEnabled = true;
+        }
+    }
+
+    /// <summary>One row for a background or the music: the chosen file, a small preview, and buttons to choose and clear.</summary>
+    private sealed class MediaSlot : Grid
+    {
+        private readonly TextBlock _name = new()
+        {
+            VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, Classes = { "muted" }
+        };
+        private readonly Image _image = new() { Width = 57, Height = 32, Stretch = Stretch.UniformToFill, IsVisible = false };
+        private readonly Button _clear = new() { Content = "Clear", IsVisible = false };
+
+        public MediaSlot(bool picture)
+        {
+            IsPicture = picture;
+            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto");
+            ColumnSpacing = 8;
+            Background = Brushes.Transparent;      // the tooltip shows over the whole row
+            SetColumn(_name, 1);
+            SetColumn(_clear, 2);
+            SetColumn(Choose, 3);
+            Children.AddRange([_image, _name, _clear, Choose]);
+            _clear.Click += (_, _) => Clear();
+            Clear();
+        }
+
+        public bool IsPicture { get; }
+        public Button Choose { get; } = new() { Content = "Choose..." };
+        public string File { get; private set; } = string.Empty;
+
+        public void Set(string file, Bitmap? preview)
+        {
+            File = file;
+            _name.Text = Path.GetFileName(file);
+            ToolTip.SetTip(_image, file);
+            _image.Source = preview;
+            _image.IsVisible = preview is not null;
+            _clear.IsVisible = true;
+        }
+
+        public void Clear()
+        {
+            Set(string.Empty, null);
+            _name.Text = "(not changed)";
+            _clear.IsVisible = false;
+        }
+    }
+
     private async void Save()
     {
+        if (_mode.SelectedIndex <= 0 && (_background0.File.Length > 0 || _background1.File.Length > 0 || _music.File.Length > 0))
+        {
+            await Dialogs.ShowMessageAsync(this, "Edit details",
+                "Background pictures and music can only be written into the file, not kept in the library. Choose where to write them under \"Apply to\", or clear them.");
+            return;
+        }
         _edit.Title = (_title.Text ?? string.Empty).Trim();
         _edit.TitleId = (_titleId.Text ?? string.Empty).Trim().ToUpperInvariant();
         _edit.ContentId = (_contentId.Text ?? string.Empty).Trim().ToUpperInvariant();
@@ -684,11 +779,13 @@ public sealed class EditDetailsWindow : Window
             Firmware = _edit.Firmware, Category = _edit.Category, ConceptId = _edit.ConceptId, MasterVersion = _edit.MasterVersion,
             Sdk = _edit.Sdk, Drm = _edit.Drm, DefaultLanguage = _edit.DefaultLanguage, Created = _edit.Created,
             ToolVersion = _edit.ToolVersion, Features = _edit.Features?.ToList(),
-            IconPath = MetadataOverrides.IconPath(_edit) ?? string.Empty
+            IconPath = MetadataOverrides.IconPath(_edit) ?? string.Empty,
+            Background0Path = _background0.File, Background1Path = _background1.File, MusicPath = _music.File,
+            Direct = _mode.SelectedIndex == 3
         };
         if (write.IsEmpty)
         {
-            await Dialogs.ShowMessageAsync(this, "Edit details", "Fill in at least one field or choose an icon to write.");
+            await Dialogs.ShowMessageAsync(this, "Edit details", "Fill in at least one field, or choose a picture or music to write.");
             return;
         }
         string output = string.Empty;
@@ -702,6 +799,13 @@ public sealed class EditDetailsWindow : Window
                 : await Dialogs.SaveFileAsync(this, "Save the edited copy", stem + " (edited)" + extension, extension);
             if (picked is null) return;
             output = folder ? Path.Combine(picked, stem + " (edited)") : picked;
+        }
+        else if (write.Direct)
+        {
+            if (!await Dialogs.ConfirmAsync(this, "Change the package directly",
+                    $"Change {_item.FileName} itself, without making a copy first?\n\nOnly its metadata is written; the game data is not " +
+                    "touched. Do not turn the computer off or unplug the drive while the task runs.", "Change"))
+                return;
         }
         else if (!await Dialogs.ConfirmAsync(this, "Write into the file",
                      $"Change {_item.FileName} itself?\n\nIt is rebuilt beside the original and replaced only after the result " +
@@ -719,6 +823,9 @@ public sealed class EditDetailsWindow : Window
         _category.SelectedIndex = 0;
         SetFeatureBoxes(_item.Game.DeclaredFeatures);
         SyncRegionFromContentId();
+        _background0.Clear();
+        _background1.Clear();
+        _music.Clear();
         _newIcon = null;
         _removeIcon = true;
         ShowPreview(null);

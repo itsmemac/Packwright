@@ -13,7 +13,6 @@ using UFS2Tool;
 
 namespace Packwright.App.Services;
 
-/// <summary>The values to write into a title's param.json and icon. Empty values are left as they are.</summary>
 /// <summary>The feature flags a title can declare, and which bit of param.json each one is.</summary>
 public static class DeclaredFeatureFlags
 {
@@ -28,6 +27,7 @@ public static class DeclaredFeatureFlags
     public static IEnumerable<string> Names => All.Select(flag => flag.Name);
 }
 
+/// <summary>The values to write into a title's param.json, artwork and music. Empty values are left as they are.</summary>
 public sealed class MetadataEdit
 {
     public string Title { get; set; } = string.Empty;
@@ -37,6 +37,13 @@ public sealed class MetadataEdit
     public string Firmware { get; set; } = string.Empty;
     /// <summary>A PNG file that becomes sce_sys/icon0.png.</summary>
     public string IconPath { get; set; } = string.Empty;
+    /// <summary>Pictures that become sce_sys/pic0.png and pic1.png. Any common format and size; they are converted.</summary>
+    public string Background0Path { get; set; } = string.Empty;
+    public string Background1Path { get; set; } = string.Empty;
+    /// <summary>An ATRAC9 file that becomes sce_sys/snd0.at9.</summary>
+    public string MusicPath { get; set; } = string.Empty;
+    /// <summary>For a package edited in place: change only its metadata inside the file, without making a copy first.</summary>
+    public bool Direct { get; set; }
     public string Category { get; set; } = string.Empty;
     public string ConceptId { get; set; } = string.Empty;
     public string MasterVersion { get; set; } = string.Empty;
@@ -51,19 +58,18 @@ public sealed class MetadataEdit
     public bool IsEmpty => Title.Length == 0 && TitleId.Length == 0 && ContentId.Length == 0 && Version.Length == 0 &&
                            Firmware.Length == 0 && IconPath.Length == 0 && Category.Length == 0 && ConceptId.Length == 0 &&
                            MasterVersion.Length == 0 && Sdk.Length == 0 && Drm.Length == 0 && DefaultLanguage.Length == 0 &&
-                           Created.Length == 0 && ToolVersion.Length == 0 && Features is null;
+                           Created.Length == 0 && ToolVersion.Length == 0 && Features is null &&
+                           Background0Path.Length == 0 && Background1Path.Length == 0 && MusicPath.Length == 0;
 }
 
 /// <summary>
-/// Writes edited details into the file itself: param.json and icon0.png inside a dump folder, an exFAT or
+/// Writes edited details into the file itself: param.json, the artwork and the music inside a dump folder, an exFAT or
 /// FFPKG image, an FFPFSC image, a ZArchive or a debug package. Nothing is left half-written: images are
 /// rebuilt beside the original and swapped in only after they verify.
 /// </summary>
 public static class MetadataEditor
 {
     private const string ParamPath = "sce_sys/param.json";
-    private const string IconPath = "sce_sys/icon0.png";
-    private const string IconTexturePath = "sce_sys/icon0.dds";
     private const int MaximumParamBytes = 4 * 1024 * 1024;
 
     private static readonly JsonSerializerOptions WriteOptions = new()
@@ -210,14 +216,50 @@ public static class MetadataEditor
     }
 
 
-    // The texture (icon0.dds) a title carries next to its icon, made from the new picture.
-    private static byte[] IconTextureFor(byte[] png)
+    // ---------------------------------------------------------------- artwork and music
+
+    /// <summary>Reads and prepares the chosen artwork and music. The keys are the names the files get in sce_sys.</summary>
+    private static async Task<Dictionary<string, byte[]>> LoadMediaAsync(MetadataEdit edit, CancellationToken token)
     {
-        try { return Ps5DdsEncoder.EncodePng(png); }
-        catch (Exception ex) when (ex is InvalidDataException or NotSupportedException or ArgumentException)
+        var media = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        if (edit.IconPath.Length > 0) media["icon0.png"] = await File.ReadAllBytesAsync(edit.IconPath, token).ConfigureAwait(false);
+        foreach ((string path, string name) in new[] { (edit.Background0Path, "pic0.png"), (edit.Background1Path, "pic1.png") })
         {
-            throw new InvalidDataException("The icon is not a picture Packwright can read.", ex);
+            if (path.Length == 0) continue;
+            byte[] picture = await File.ReadAllBytesAsync(path, token).ConfigureAwait(false);
+            try { media[name] = await Task.Run(() => Ps5TitleMedia.BackgroundPng(picture), token).ConfigureAwait(false); }
+            catch (InvalidDataException ex) { throw new InvalidDataException($"{Path.GetFileName(path)} is not a picture Packwright can read.", ex); }
         }
+        if (edit.MusicPath.Length > 0)
+        {
+            byte[] music = await File.ReadAllBytesAsync(edit.MusicPath, token).ConfigureAwait(false);
+            if (!Ps5TitleMedia.IsAtrac9(music))
+                throw new InvalidDataException($"{Path.GetFileName(edit.MusicPath)} is not an ATRAC9 (.at9) sound file, the only kind the console plays as title music.");
+            media["snd0.at9"] = music;
+        }
+        return media;
+    }
+
+    /// <summary>
+    /// The files to write, as paths from the title's root. A picture's texture (.dds) is made from the new picture and only
+    /// written when the title already has one.
+    /// </summary>
+    private static List<(string Path, byte[] Data)> MediaFiles(IReadOnlyDictionary<string, byte[]> media, Func<string, bool> exists)
+    {
+        var files = new List<(string, byte[])>();
+        foreach ((string name, byte[] data) in media)
+        {
+            string path = "sce_sys/" + name;
+            files.Add((path, data));
+            string texture = Path.ChangeExtension(path, ".dds");
+            if (!name.EndsWith(".png", StringComparison.Ordinal) || !exists(texture)) continue;
+            try { files.Add((texture, Ps5DdsEncoder.EncodePng(data))); }
+            catch (Exception ex) when (ex is InvalidDataException or NotSupportedException or ArgumentException)
+            {
+                throw new InvalidDataException($"The picture for {name} is not one Packwright can read.", ex);
+            }
+        }
+        return files;
     }
 
     // ---------------------------------------------------------------- entry point
@@ -239,15 +281,15 @@ public static class MetadataEditor
         string work = TemporaryFolders.Create("edit", target);
         try
         {
-            byte[]? icon = edit.IconPath.Length > 0 ? await File.ReadAllBytesAsync(edit.IconPath, token).ConfigureAwait(false) : null;
+            Dictionary<string, byte[]> media = await LoadMediaAsync(edit, token).ConfigureAwait(false);
             Logger.Info($"Writing edited details into {source}" + (inPlace ? string.Empty : " -> " + target));
             if (Directory.Exists(source))
             {
-                await EditFolderAsync(source, target, inPlace, edit, icon, progress, token).ConfigureAwait(false);
+                await EditFolderAsync(source, target, inPlace, edit, media, progress, token).ConfigureAwait(false);
             }
             else if (fromPackage)
             {
-                await EditPackageAsync(source, target, edit, icon, passcode, backendId, work, progress, token).ConfigureAwait(false);
+                await EditPackageAsync(source, target, edit, media, passcode, backendId, work, progress, token).ConfigureAwait(false);
             }
             else
             {
@@ -255,17 +297,17 @@ public static class MetadataEditor
                 {
                     case Ps5ImageFormat.Exfat:
                         await EditCopyOrInPlaceAsync(source, target, inPlace, progress,
-                            path => EditExfatAsync(path, edit, icon, work, progress, token)).ConfigureAwait(false);
+                            path => EditExfatAsync(path, edit, media, work, progress, token)).ConfigureAwait(false);
                         break;
                     case Ps5ImageFormat.Ufs2:
                         await EditCopyOrInPlaceAsync(source, target, inPlace, progress,
-                            path => EditUfs2Async(path, edit, icon, work, progress, token)).ConfigureAwait(false);
+                            path => EditUfs2Async(path, edit, media, work, progress, token)).ConfigureAwait(false);
                         break;
                     case Ps5ImageFormat.Pfs:
-                        await EditPfsAsync(source, target, edit, icon, work, progress, token).ConfigureAwait(false);
+                        await EditPfsAsync(source, target, edit, media, work, progress, token).ConfigureAwait(false);
                         break;
                     case Ps5ImageFormat.ZArchive:
-                        await EditZArchiveAsync(source, target, edit, icon, progress, token).ConfigureAwait(false);
+                        await EditZArchiveAsync(source, target, edit, media, progress, token).ConfigureAwait(false);
                         break;
                     default:
                         throw new InvalidDataException("This file type cannot be edited.");
@@ -286,7 +328,7 @@ public static class MetadataEditor
     // ---------------------------------------------------------------- dump folder
 
     private static async Task EditFolderAsync(string source, string target, bool inPlace, MetadataEdit edit,
-        byte[]? icon, IProgress<PackageTaskProgress> progress, CancellationToken token)
+        IReadOnlyDictionary<string, byte[]> media, IProgress<PackageTaskProgress> progress, CancellationToken token)
     {
         string root = source;
         if (!inPlace)
@@ -302,12 +344,8 @@ public static class MetadataEditor
             byte[]? existing = File.Exists(param) ? await File.ReadAllBytesAsync(param, token).ConfigureAwait(false) : null;
             byte[] patched = PatchParam(existing, edit);
             await WriteFileAsync(param, patched, token).ConfigureAwait(false);
-            if (icon is not null)
-            {
-                await WriteFileAsync(Path.Combine(root, "sce_sys", "icon0.png"), icon, token).ConfigureAwait(false);
-                string texture = Path.Combine(root, "sce_sys", "icon0.dds");
-                if (File.Exists(texture)) await WriteFileAsync(texture, IconTextureFor(icon), token).ConfigureAwait(false);
-            }
+            foreach ((string path, byte[] data) in MediaFiles(media, path => File.Exists(Path.Combine(root, path))))
+                await WriteFileAsync(Path.Combine(root, path), data, token).ConfigureAwait(false);
         }
         catch when (!inPlace)
         {
@@ -357,17 +395,18 @@ public static class MetadataEditor
         }
     }
 
-    private static async Task EditExfatAsync(string image, MetadataEdit edit, byte[]? icon, string work,
+    private static async Task EditExfatAsync(string image, MetadataEdit edit, IReadOnlyDictionary<string, byte[]> media, string work,
         IProgress<PackageTaskProgress> progress, CancellationToken token)
     {
         byte[]? param;
-        bool hasIcon, hasSys, hasTexture;
+        bool hasSys;
+        List<(string Path, byte[] Data, bool Exists)> files;
         using (var stream = File.OpenRead(image))
         using (var volume = new ExfatVolume(stream))
         {
             param = volume.Find(ParamPath) is null ? null : volume.ReadAllBytes(ParamPath, MaximumParamBytes);
-            hasIcon = volume.Find(IconPath) is not null;
-            hasTexture = volume.Find(IconTexturePath) is not null;
+            files = [.. MediaFiles(media, path => volume.Find(path) is not null)
+                .Select(file => (file.Path, file.Data, volume.Find(file.Path) is not null))];
             hasSys = volume.Find("sce_sys") is not null;
         }
         string paramFile = Path.Combine(work, "param.json");
@@ -375,33 +414,27 @@ public static class MetadataEditor
         var operations = new List<ExfatEditOperation>();
         if (!hasSys) operations.Add(ExfatEditOperation.AddDirectory("sce_sys"));
         operations.Add(param is null ? ExfatEditOperation.AddFile(ParamPath, paramFile) : ExfatEditOperation.Replace(ParamPath, paramFile));
-        if (icon is not null)
+        foreach ((string path, byte[] data, bool exists) in files)
         {
-            string iconFile = Path.Combine(work, "icon0.png");
-            await File.WriteAllBytesAsync(iconFile, icon, token).ConfigureAwait(false);
-            operations.Add(hasIcon ? ExfatEditOperation.Replace(IconPath, iconFile) : ExfatEditOperation.AddFile(IconPath, iconFile));
-            if (hasTexture)
-            {
-                string textureFile = Path.Combine(work, "icon0.dds");
-                await File.WriteAllBytesAsync(textureFile, IconTextureFor(icon), token).ConfigureAwait(false);
-                operations.Add(ExfatEditOperation.Replace(IconTexturePath, textureFile));
-            }
+            string file = Path.Combine(work, Path.GetFileName(path));
+            await File.WriteAllBytesAsync(file, data, token).ConfigureAwait(false);
+            operations.Add(exists ? ExfatEditOperation.Replace(path, file) : ExfatEditOperation.AddFile(path, file));
         }
         await ExfatImageMaintenance.ApplyEditsAsync(image, operations, Jobs.Adapt(progress), token).ConfigureAwait(false);
     }
 
-    private static async Task EditUfs2Async(string image, MetadataEdit edit, byte[]? icon, string work,
+    private static async Task EditUfs2Async(string image, MetadataEdit edit, IReadOnlyDictionary<string, byte[]> media, string work,
         IProgress<PackageTaskProgress> progress, CancellationToken token)
     {
         byte[]? param;
-        bool hasIcon, hasSys, hasTexture;
+        bool hasSys;
+        List<(string Path, byte[] Data, bool Exists)> files;
         using (var volume = new Ufs2Volume(image))
         {
             bool Has(string path, bool directory) => volume.Entries.Any(entry => entry.IsDirectory == directory &&
                 entry.Path.Trim('/').Equals(path, StringComparison.OrdinalIgnoreCase));
             param = Has(ParamPath, false) ? volume.ReadAllBytes(ParamPath, MaximumParamBytes) : null;
-            hasIcon = Has(IconPath, false);
-            hasTexture = Has(IconTexturePath, false);
+            files = [.. MediaFiles(media, path => Has(path, false)).Select(file => (file.Path, file.Data, Has(file.Path, false)))];
             hasSys = Has("sce_sys", true);
         }
         string paramFile = Path.Combine(work, "param.json");
@@ -409,31 +442,25 @@ public static class MetadataEditor
         var operations = new List<Ufs2EditOperation>();
         if (!hasSys) operations.Add(Ufs2EditOperation.AddDirectory("sce_sys"));
         operations.Add(param is null ? Ufs2EditOperation.AddFile(ParamPath, paramFile) : Ufs2EditOperation.Replace(ParamPath, paramFile));
-        if (icon is not null)
+        foreach ((string path, byte[] data, bool exists) in files)
         {
-            string iconFile = Path.Combine(work, "icon0.png");
-            await File.WriteAllBytesAsync(iconFile, icon, token).ConfigureAwait(false);
-            operations.Add(hasIcon ? Ufs2EditOperation.Replace(IconPath, iconFile) : Ufs2EditOperation.AddFile(IconPath, iconFile));
-            if (hasTexture)
-            {
-                string textureFile = Path.Combine(work, "icon0.dds");
-                await File.WriteAllBytesAsync(textureFile, IconTextureFor(icon), token).ConfigureAwait(false);
-                operations.Add(Ufs2EditOperation.Replace(IconTexturePath, textureFile));
-            }
+            string file = Path.Combine(work, Path.GetFileName(path));
+            await File.WriteAllBytesAsync(file, data, token).ConfigureAwait(false);
+            operations.Add(exists ? Ufs2EditOperation.Replace(path, file) : Ufs2EditOperation.AddFile(path, file));
         }
         await Ufs2Operations.ApplyEditsAsync(image, operations, Jobs.AdaptUfs2(progress), token).ConfigureAwait(false);
     }
 
     // ---------------------------------------------------------------- FFPFSC
 
-    private static async Task EditPfsAsync(string source, string target, MetadataEdit edit, byte[]? icon, string work,
+    private static async Task EditPfsAsync(string source, string target, MetadataEdit edit, IReadOnlyDictionary<string, byte[]> media, string work,
         IProgress<PackageTaskProgress> progress, CancellationToken token)
     {
         string temporary = Path.Combine(work, "image.exfat");
         Stage(progress, "Unpacking FFPFSC");
         await Jobs.ConvertAsync(source, temporary, Ps5ImageConversionTarget.Exfat, false, false, progress, token,
             new ExfatBuildOptions { GenerateAmprIndex = true }).ConfigureAwait(false);
-        await EditExfatAsync(temporary, edit, icon, work, progress, token).ConfigureAwait(false);
+        await EditExfatAsync(temporary, edit, media, work, progress, token).ConfigureAwait(false);
 
         string partial = target + ".packwright-tmp";
         try
@@ -456,7 +483,7 @@ public static class MetadataEditor
 
     // ---------------------------------------------------------------- ZArchive
 
-    private static async Task EditZArchiveAsync(string source, string target, MetadataEdit edit, byte[]? icon,
+    private static async Task EditZArchiveAsync(string source, string target, MetadataEdit edit, IReadOnlyDictionary<string, byte[]> media,
         IProgress<PackageTaskProgress> progress, CancellationToken token)
     {
         var replacements = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
@@ -484,11 +511,8 @@ public static class MetadataEditor
                 prefix = sys is null ? string.Empty : sys[..^"sce_sys".Length];
             }
             replacements[prefix + ParamPath] = PatchParam(existing, edit);
-            if (icon is not null)
-            {
-                replacements[prefix + IconPath] = icon;
-                if (volume.FileExists(prefix + IconTexturePath)) replacements[prefix + IconTexturePath] = IconTextureFor(icon);
-            }
+            foreach ((string path, byte[] data) in MediaFiles(media, path => volume.FileExists(prefix + path)))
+                replacements[prefix + path] = data;
         }
 
         string partial = target + ".packwright-tmp";
@@ -509,23 +533,33 @@ public static class MetadataEditor
 
     // ---------------------------------------------------------------- packages
 
-    private static async Task EditPackageAsync(string source, string target, MetadataEdit edit, byte[]? icon,
+    private static async Task EditPackageAsync(string source, string target, MetadataEdit edit, IReadOnlyDictionary<string, byte[]> media,
         string passcode, string backendId, string work, IProgress<PackageTaskProgress> progress, CancellationToken token)
     {
-        // The quick way: copy the package and rewrite only its metadata. It applies while the content ID is unchanged.
+        // The quick way: rewrite only the package's metadata, in a copy or, when asked, inside the file itself. It applies
+        // while the content ID is unchanged.
         string code = passcode.Length > 0 ? passcode : Packwright.Core.Builders.Ps5DebugPackageCredentials.DefaultPasscode;
+        bool direct = edit.Direct && string.Equals(source, target, StringComparison.OrdinalIgnoreCase);
+        long size = new FileInfo(source).Length;
+        if (!direct && Volumes.FreeSpace(target) is { } free && free < size)
+            throw new IOException($"The drive has {Ps5LibraryHealth.FormatBytes(free)} free, and a copy of this package needs " +
+                                  $"{Ps5LibraryHealth.FormatBytes(size)}. Free some space, or choose \"Change the package directly\" in Edit " +
+                                  "details, which needs no copy.");
         Stage(progress, "Rewriting package metadata");
         var relay = new Progress<Ps5DebugPackageProgress>(value =>
             progress.Report(new PackageTaskProgress(value.Stage, 0, 0, value.CompletedBytes, value.TotalBytes, 0, 0, value.CurrentPath)));
-        if (await Ps5PackageMetadataEditor.TryEditAsync(source, target, existing => PatchParam(existing, edit), icon, code, relay, token)
+        if (await Ps5PackageMetadataEditor.TryEditAsync(source, target, existing => PatchParam(existing, edit), media, direct, code, relay, token)
                 .ConfigureAwait(false))
             return;
+        if (direct)
+            throw new InvalidDataException("This package cannot be changed directly: its Content ID would change, or it is a patch or retail " +
+                                           "package. Nothing was written. Choose \"Write into the file itself\" to rebuild it instead.");
 
         string temporary = Path.Combine(work, "package.exfat");
         Stage(progress, "Unpacking package");
         await Jobs.ConvertAsync(source, temporary, Ps5ImageConversionTarget.Exfat, false, true, progress, token,
             new ExfatBuildOptions { GenerateAmprIndex = true }).ConfigureAwait(false);
-        await EditExfatAsync(temporary, edit, icon, work, progress, token).ConfigureAwait(false);
+        await EditExfatAsync(temporary, edit, media, work, progress, token).ConfigureAwait(false);
 
         string contentId = Jobs.ReadContentId(temporary, Ps5ImageFormat.Exfat);
         if (contentId.Length == 0) throw new InvalidDataException("The package has no content ID, so it cannot be rebuilt.");

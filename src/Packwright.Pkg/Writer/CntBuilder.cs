@@ -45,6 +45,9 @@ public sealed class CntParameters
     public required byte[] FihDigest { get; init; }
     /// <summary>True for a title whose parameter file asks for "upgradable" DRM.</summary>
     public bool Upgradable { get; init; }
+    /// <summary>The entry keys and image key of the package being edited. Used when the public values to wrap them again were not imported.</summary>
+    public byte[]? KeptEntryKeys { get; init; }
+    public byte[]? KeptImageKey { get; init; }
 }
 
 public sealed class CntResult
@@ -131,8 +134,10 @@ public static class CntBuilder
 
         // ---- system entries (all but the digest table, which needs the others) ------------------------------------
         var body = new BodyWriter(output, start);
-        body.Write(slots.First(s => s.Id == PkgEntryTable.EntryKeys).Offset, BuildEntryKeys(cid, p.Passcode, p.Keys));
-        body.Write(imageKey.Offset, BuildImageKey(ekpfs, p.Keys));
+        body.Write(slots.First(s => s.Id == PkgEntryTable.EntryKeys).Offset,
+            p.Keys.PasscodeModuli is null && p.KeptEntryKeys is { Length: EntryKeysLength } entryKeys ? entryKeys : BuildEntryKeys(cid, p.Passcode, p.Keys));
+        body.Write(imageKey.Offset,
+            p.Keys.MountImageModulus is null && p.KeptImageKey is { Length: ImageKeyLength } kept ? kept : BuildImageKey(ekpfs, p.Keys));
         Slot metas = slots.First(s => s.Id == PkgEntryTable.Metas);
         byte[] metaTable = BuildMetas(slots, nameOffsets);
         body.Write(metas.Offset, metaTable);

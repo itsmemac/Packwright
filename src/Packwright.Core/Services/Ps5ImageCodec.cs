@@ -39,6 +39,20 @@ public static class Ps5ImageCodec
         using SKBitmap? source = Decode(pngBytes, SKAlphaType.Unpremul);
         if (source is null) return null;
         if (source.Width == width && source.Height == height) return Ps5ImageData.FromRgba(ReadRgba(source), width, height);
+        return Resize(source, width, height) is { } resized ? Ps5ImageData.FromRgba(resized, width, height) : null;
+    }
+
+    /// <summary>Resizes straight-alpha RGBA pixels. Returns null when that is not possible.</summary>
+    public static byte[]? ResizeRgba(byte[] rgba, int width, int height, int newWidth, int newHeight)
+    {
+        if (width == newWidth && height == newHeight) return rgba;
+        using var source = new SKBitmap(new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Unpremul));
+        CopyRows(rgba, width * 4, source.GetPixels(), source.RowBytes, height);
+        return Resize(source, newWidth, newHeight);
+    }
+
+    private static byte[]? Resize(SKBitmap source, int width, int height)
+    {
         // Resized with premultiplied alpha so transparent edges do not bleed their hidden colour.
         var premultipliedInfo = new SKImageInfo(source.Width, source.Height, SKColorType.Rgba8888, SKAlphaType.Premul);
         using SKBitmap premultiplied = new(premultipliedInfo);
@@ -47,7 +61,7 @@ public static class Ps5ImageCodec
         using SKBitmap? resized = premultiplied.Resize(
             new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Premul), SKFilterQuality.High);
         if (resized is null || resized.Width != width || resized.Height != height) return null;
-        return Ps5ImageData.FromRgba(ReadRgba(resized), width, height);
+        return ReadRgba(resized);
     }
 
     /// <summary>Decodes a picture (PNG, JPEG, WebP, ...) to straight-alpha RGBA.</summary>

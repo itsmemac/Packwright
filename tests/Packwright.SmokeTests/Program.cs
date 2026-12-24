@@ -119,6 +119,7 @@ if (args.Length == 1 && args[0] == "update-pick") return Packwright.SmokeTests.U
 if (args.Length == 2 && args[0] == "merge-parts") return await Packwright.SmokeTests.MergePartsTests.Run(args);
 if (args.Length == 2 && args[0] == "zar-writer") return await Packwright.SmokeTests.ZArchiveWriterTests.Run(args);
 if (args.Length == 2 && args[0] == "file-sharing") return await Packwright.SmokeTests.FileSharingTests.Run(args);
+if (args.Length is 2 or 3 && args[0] == "artwork-edit") return await Packwright.SmokeTests.ArtworkEditTests.Run(args);
 if (args.Length == 2 && args[0] == "zar-stream") return await Packwright.SmokeTests.ZarStreamTests.Run(args);
 if (args.Length == 1 && args[0] == "transfer-rate") return Packwright.SmokeTests.TransferRateTests.Run();
 if (args.Length == 1 && args[0] == "temp-default") return Packwright.SmokeTests.TempDefaultTests.Run();

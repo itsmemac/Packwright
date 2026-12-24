@@ -27,6 +27,7 @@ public sealed class AppServices
         Queue.SetPersistencePath(taskFile);
         Queue.RestoreFromDisk(RestoreTask);
         foreach (QueuedPackageTask restored in Queue.Tasks) _loggedStatus[restored.Id] = restored.Status;
+        UndoInterruptedEdits();
         Queue.EnablePersistence(taskFile);
         Games = Store.LoadManifest().Games;
         Logger.Info($"Loaded {Games.Count:N0} cached library item(s); {Settings.LibraryFolders.Count} library folder(s), " +
@@ -153,6 +154,25 @@ public sealed class AppServices
         };
         task.Changed += (_, _) => LogTaskChanges();
         return task;
+    }
+
+    /// <summary>Puts back packages whose direct edit was cut off when the app or the computer stopped.</summary>
+    private void UndoInterruptedEdits()
+    {
+        foreach (QueuedPackageTask task in Queue.Tasks)
+        {
+            if (task.Status != PackageTaskStatus.Interrupted) continue;
+            if (JobSpec.FromJson(task.PersistencePayload) is not { Kind: JobSpec.EditDetails, FromPackage: true, Edit.Direct: true } spec) continue;
+            try
+            {
+                if (Ps5PackageMetadataEditor.RecoverInterruptedEdit(spec.Source))
+                    Logger.Warn($"An edit of {spec.Source} was cut off. The package was put back as it was; retry the task to edit it again.");
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                Logger.Error($"An edit of {spec.Source} was cut off and could not be undone: {ex.Message}");
+            }
+        }
     }
 
     public void SaveSettings()
