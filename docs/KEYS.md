@@ -12,6 +12,10 @@ length, which is fine for reading the package on a PC and may or may not be acce
 You are responsible for where the values come from. Packwright never downloads, extracts or generates them, and it
 never accepts a private key: a file that contains one is refused.
 
+Editing a package (its details, artwork or music) keeps the wrapped keys and the install metadata table the original tool
+wrote. The seal is the exception: it covers the header, which changes with every edit. With the `metadata` value imported,
+Packwright writes a new seal. Without it the old seal stays in place and no longer matches.
+
 ## Importing
 
 Settings > Compatibility keys > **Import key file...** and pick the file. Packwright checks it, keeps a copy in its data

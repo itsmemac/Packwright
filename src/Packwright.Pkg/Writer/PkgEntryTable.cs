@@ -86,6 +86,9 @@ public static partial class PkgEntryTable
     /// <summary>True when the entry is stored encrypted (title data, licence and the bindings).</summary>
     public static bool IsProtected(uint id) => id is >= 0x0400 and <= 0x0409 and not 0x0405 || id is 0x2020 or 0x2021;
 
+    /// <summary>True for the entries that describe the container itself.</summary>
+    public static bool IsSystem(uint id) => id is Digests or EntryKeys or ImageKey or GeneralDigests or Metas or EntryNames;
+
     /// <summary>The key index an entry is encrypted under.</summary>
     public static uint KeyIndex(uint id) => id == 0x0401 ? 4u : 3u;
 

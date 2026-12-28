@@ -55,11 +55,14 @@ public sealed class MetadataEdit
     /// <summary>The features to declare (see <see cref="DeclaredFeatureFlags"/>). Null leaves them as they are.</summary>
     public List<string>? Features { get; set; }
 
-    public bool IsEmpty => Title.Length == 0 && TitleId.Length == 0 && ContentId.Length == 0 && Version.Length == 0 &&
-                           Firmware.Length == 0 && IconPath.Length == 0 && Category.Length == 0 && ConceptId.Length == 0 &&
-                           MasterVersion.Length == 0 && Sdk.Length == 0 && Drm.Length == 0 && DefaultLanguage.Length == 0 &&
-                           Created.Length == 0 && ToolVersion.Length == 0 && Features is null &&
+    public bool IsEmpty => !ChangesParam && IconPath.Length == 0 &&
                            Background0Path.Length == 0 && Background1Path.Length == 0 && MusicPath.Length == 0;
+
+    /// <summary>True when a value of param.json changes, not only artwork or music.</summary>
+    public bool ChangesParam => !(Title.Length == 0 && TitleId.Length == 0 && ContentId.Length == 0 && Version.Length == 0 &&
+                           Firmware.Length == 0 && Category.Length == 0 && ConceptId.Length == 0 &&
+                           MasterVersion.Length == 0 && Sdk.Length == 0 && Drm.Length == 0 && DefaultLanguage.Length == 0 &&
+                           Created.Length == 0 && ToolVersion.Length == 0 && Features is null);
 }
 
 /// <summary>
@@ -86,6 +89,7 @@ public static class MetadataEditor
     /// </summary>
     public static byte[] PatchParam(byte[]? original, MetadataEdit edit)
     {
+        if (original is not null && !edit.ChangesParam) return original;
         JsonObject root;
         if (original is null)
         {
@@ -222,12 +226,11 @@ public static class MetadataEditor
     private static async Task<Dictionary<string, byte[]>> LoadMediaAsync(MetadataEdit edit, CancellationToken token)
     {
         var media = new Dictionary<string, byte[]>(StringComparer.Ordinal);
-        if (edit.IconPath.Length > 0) media["icon0.png"] = await File.ReadAllBytesAsync(edit.IconPath, token).ConfigureAwait(false);
-        foreach ((string path, string name) in new[] { (edit.Background0Path, "pic0.png"), (edit.Background1Path, "pic1.png") })
+        foreach ((string path, string name) in new[] { (edit.IconPath, "icon0.png"), (edit.Background0Path, "pic0.png"), (edit.Background1Path, "pic1.png") })
         {
             if (path.Length == 0) continue;
             byte[] picture = await File.ReadAllBytesAsync(path, token).ConfigureAwait(false);
-            try { media[name] = await Task.Run(() => Ps5TitleMedia.BackgroundPng(picture), token).ConfigureAwait(false); }
+            try { media[name] = await Task.Run(() => name == "icon0.png" ? Ps5TitleMedia.IconPng(picture) : Ps5TitleMedia.BackgroundPng(picture), token).ConfigureAwait(false); }
             catch (InvalidDataException ex) { throw new InvalidDataException($"{Path.GetFileName(path)} is not a picture Packwright can read.", ex); }
         }
         if (edit.MusicPath.Length > 0)

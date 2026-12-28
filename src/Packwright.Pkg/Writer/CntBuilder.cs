@@ -45,9 +45,6 @@ public sealed class CntParameters
     public required byte[] FihDigest { get; init; }
     /// <summary>True for a title whose parameter file asks for "upgradable" DRM.</summary>
     public bool Upgradable { get; init; }
-    /// <summary>The entry keys and image key of the package being edited. Used when the public values to wrap them again were not imported.</summary>
-    public byte[]? KeptEntryKeys { get; init; }
-    public byte[]? KeptImageKey { get; init; }
 }
 
 public sealed class CntResult
@@ -69,6 +66,8 @@ public static class CntBuilder
     private const int ScEntryCount = 6;
 
     private static readonly uint[] PlayGoIds = [0x1001, 0x2010, 0x2011, 0x3000];
+
+    internal static bool IsPlayGo(uint id) => PlayGoIds.Contains(id);
 
     private sealed class Slot
     {
@@ -134,10 +133,8 @@ public static class CntBuilder
 
         // ---- system entries (all but the digest table, which needs the others) ------------------------------------
         var body = new BodyWriter(output, start);
-        body.Write(slots.First(s => s.Id == PkgEntryTable.EntryKeys).Offset,
-            p.Keys.PasscodeModuli is null && p.KeptEntryKeys is { Length: EntryKeysLength } entryKeys ? entryKeys : BuildEntryKeys(cid, p.Passcode, p.Keys));
-        body.Write(imageKey.Offset,
-            p.Keys.MountImageModulus is null && p.KeptImageKey is { Length: ImageKeyLength } kept ? kept : BuildImageKey(ekpfs, p.Keys));
+        body.Write(slots.First(s => s.Id == PkgEntryTable.EntryKeys).Offset, BuildEntryKeys(cid, p.Passcode, p.Keys));
+        body.Write(imageKey.Offset, BuildImageKey(ekpfs, p.Keys));
         Slot metas = slots.First(s => s.Id == PkgEntryTable.Metas);
         byte[] metaTable = BuildMetas(slots, nameOffsets);
         body.Write(metas.Offset, metaTable);
@@ -329,7 +326,7 @@ public static class CntBuilder
     }
 
     // RSA with the public modulus and exponent 65537, PKCS#1 v1.5 type 2 padding; random bytes when the modulus was not imported
-    private static byte[] Wrap(byte[]? modulus, byte[] data)
+    internal static byte[] Wrap(byte[]? modulus, byte[] data)
     {
         if (modulus is null) return RandomNumberGenerator.GetBytes(PkgKeySet.ModulusLength);
         using var rsa = RSA.Create();
@@ -348,7 +345,13 @@ public static class CntBuilder
         BinaryPrimitives.WriteUInt32BigEndian(row.AsSpan(12), slot.Flags2);
         BinaryPrimitives.WriteUInt32BigEndian(row.AsSpan(16), (uint)slot.Offset);
         BinaryPrimitives.WriteUInt32BigEndian(row.AsSpan(20), (uint)slot.Size);
-        byte[] seed = LibProsperoPkg.Util.Crypto.ComputeKeys(contentId, passcode, (slot.Flags2 >> 12) & 0xF, useSha3: true);
+        return Protect(plain, row, contentId, passcode);
+    }
+
+    /// <summary>Encrypts an entry that is described by this line of the entry table.</summary>
+    internal static byte[] Protect(byte[] plain, ReadOnlySpan<byte> row, string contentId, string passcode)
+    {
+        byte[] seed = LibProsperoPkg.Util.Crypto.ComputeKeys(contentId, passcode, (BinaryPrimitives.ReadUInt32BigEndian(row[12..]) >> 12) & 0xF, useSha3: true);
         byte[] digest = Sha3.Hash([.. row, .. seed]);
         byte[] padded = new byte[Align(plain.Length, 16)];
         plain.CopyTo(padded, 0);

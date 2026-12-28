@@ -47,7 +47,7 @@ internal static class ArtworkEditTests
             };
             var expected = new Dictionary<string, byte[]>
             {
-                ["icon0.png"] = File.ReadAllBytes(icon), ["pic0.png"] = Ps5TitleMedia.BackgroundPng(File.ReadAllBytes(tall)),
+                ["icon0.png"] = Ps5TitleMedia.IconPng(File.ReadAllBytes(icon)), ["pic0.png"] = Ps5TitleMedia.BackgroundPng(File.ReadAllBytes(tall)),
                 ["pic1.png"] = Ps5TitleMedia.BackgroundPng(File.ReadAllBytes(wide)), ["snd0.at9"] = File.ReadAllBytes(music)
             };
             foreach (string name in new[] { "icon0", "pic0", "pic1" }) expected[name + ".dds"] = Ps5DdsEncoder.EncodePng(expected[name + ".png"]);
@@ -56,6 +56,8 @@ internal static class ArtworkEditTests
             (_, int width, int height) = Ps5ImageCodec.DecodeToRgba(expected["pic0.png"]);
             Check("a tall picture becomes 3840x2160", (width, height) == (3840, 2160));
             Check("a picture of the right size is kept as it is", ReferenceEquals(expected["pic0.png"], Ps5TitleMedia.BackgroundPng(expected["pic0.png"])));
+            Check("pictures are 24-bit without transparency, as in real titles",
+                expected["pic0.png"][25] == 2 && expected["pic1.png"][25] == 2 && expected["icon0.png"][25] == 2);
             Check("ATRAC9 music is accepted", Ps5TitleMedia.IsAtrac9(expected["snd0.at9"]));
             byte[] pcm = Music(1000, 1);
             pcm[45] ^= 0xFF;
@@ -98,7 +100,7 @@ internal static class ArtworkEditTests
                 File.Copy(package, direct);
                 await ApplyAsync(direct, string.Empty, true, Edit(direct: true));
                 CheckPackage("direct edit", direct, package, expected);
-                Check("a direct edit gives the same bytes as a copy", SameButSeal(direct, copy));
+                Check("a direct edit gives the same bytes as a copy", Hash(direct) == Hash(copy));
                 Check("nothing is left behind", Directory.GetFiles(images, "*.packwright-*").Length == 0);
 
                 string tree2 = Path.Combine(images, "tree");
@@ -334,16 +336,6 @@ internal static class ArtworkEditTests
         file.Position = from;
         file.ReadExactly(data);
         return Convert.ToHexString(SHA256.HashData(data));
-    }
-
-    // Everything up to the end of the container, except the header seal: without the imported value it is random each time.
-    private static bool SameButSeal(string first, string second)
-    {
-        using PkgPackage package = PkgPackage.Open(first, Passcode);
-        byte[] a = File.ReadAllBytes(first), b = File.ReadAllBytes(second);
-        int seal = (int)package.CntOffset + 0x1000, end = (int)package.Segments.First(segment => segment.Name == "SI").Offset;
-        return a.Length == b.Length && a.AsSpan(0, seal).SequenceEqual(b.AsSpan(0, seal)) &&
-               a.AsSpan((seal + 384)..end).SequenceEqual(b.AsSpan((seal + 384)..end));
     }
 
     private static string? Failure(Action action)

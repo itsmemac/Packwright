@@ -8,7 +8,7 @@ namespace Packwright.Core.Services;
 /// </summary>
 public static class Ps5TitleMedia
 {
-    public const int BackgroundWidth = 3840, BackgroundHeight = 2160;
+    public const int BackgroundWidth = 3840, BackgroundHeight = 2160, IconSize = 512;
 
     private static ReadOnlySpan<byte> PngSignature => [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
 
@@ -17,10 +17,17 @@ public static class Ps5TitleMedia
 
     /// <summary>
     /// Turns a picture (PNG, JPEG, WebP, DDS, ...) into the 3840x2160 PNG a background has to be. It is scaled to fill the
-    /// frame and what sticks out is cut off evenly. A PNG that already has this size is returned as it is.
+    /// frame and what sticks out is cut off evenly. A PNG that is already right is returned as it is.
     /// </summary>
     /// <exception cref="InvalidDataException">The bytes are not a picture Packwright can read.</exception>
-    public static byte[] BackgroundPng(byte[] picture)
+    public static byte[] BackgroundPng(byte[] picture) => TitlePng(picture, BackgroundWidth, BackgroundHeight);
+
+    /// <summary>The same for the 512x512 PNG of an icon.</summary>
+    /// <exception cref="InvalidDataException">The bytes are not a picture Packwright can read.</exception>
+    public static byte[] IconPng(byte[] picture) => TitlePng(picture, IconSize, IconSize);
+
+    // Real titles carry these pictures as 24-bit PNGs, without transparency, so what is see-through becomes black.
+    private static byte[] TitlePng(byte[] picture, int frameWidth, int frameHeight)
     {
         ArgumentNullException.ThrowIfNull(picture);
         if (picture.AsSpan().StartsWith("DDS "u8))
@@ -30,11 +37,12 @@ public static class Ps5TitleMedia
         }
         bool isPng = picture.AsSpan().StartsWith(PngSignature);
         (byte[] rgba, int width, int height) = Ps5ImageCodec.DecodeToRgba(picture);
-        if (isPng && width == BackgroundWidth && height == BackgroundHeight) return picture;
+        // Byte 24 of a PNG is its bit depth and byte 25 its colour type; 2 is RGB without alpha.
+        if (isPng && picture[24] == 8 && picture[25] == 2 && width == frameWidth && height == frameHeight) return picture;
 
-        // The largest 16:9 part around the middle.
-        int cropWidth = Math.Max(1, (int)Math.Min(width, (long)height * BackgroundWidth / BackgroundHeight));
-        int cropHeight = Math.Max(1, (int)Math.Min(height, (long)width * BackgroundHeight / BackgroundWidth));
+        // The largest part around the middle with the shape of the frame.
+        int cropWidth = Math.Max(1, (int)Math.Min(width, (long)height * frameWidth / frameHeight));
+        int cropHeight = Math.Max(1, (int)Math.Min(height, (long)width * frameHeight / frameWidth));
         if (cropWidth != width || cropHeight != height)
         {
             byte[] cropped = new byte[checked(cropWidth * cropHeight * 4)];
@@ -43,9 +51,9 @@ public static class Ps5TitleMedia
                 rgba.AsSpan(((top + y) * width + left) * 4, cropWidth * 4).CopyTo(cropped.AsSpan(y * cropWidth * 4));
             rgba = cropped;
         }
-        byte[] scaled = Ps5ImageCodec.ResizeRgba(rgba, cropWidth, cropHeight, BackgroundWidth, BackgroundHeight)
+        byte[] scaled = Ps5ImageCodec.ResizeRgba(rgba, cropWidth, cropHeight, frameWidth, frameHeight)
             ?? throw new InvalidDataException("This picture could not be scaled.");
-        return Ps5ImageCodec.EncodePng(scaled, BackgroundWidth, BackgroundHeight);
+        return Ps5ImageCodec.EncodeOpaquePng(scaled, frameWidth, frameHeight);
     }
 
     /// <summary>True when the bytes are an ATRAC9 sound file (.at9), the only kind the console plays as title music.</summary>

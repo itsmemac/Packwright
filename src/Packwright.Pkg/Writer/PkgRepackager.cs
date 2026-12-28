@@ -2,8 +2,8 @@
 //
 // Editing a title's details (name, version, artwork, music, DRM and so on) only changes entries of the metadata
 // container. The outer image, with the inner image inside it, stays byte for byte as it is, so the edit costs one pass
-// over the file instead of a rebuild. The container, the finalised-image header and the install metadata archive are
-// written again so that every digest and seal matches the new content.
+// over the file instead of a rebuild. The container and the install metadata archive are changed where they have to be and
+// otherwise kept as the original tool wrote them (see CntPatcher and InstallArchive), with every digest brought up to date.
 //
 // Everything that changes sits in the header block and after the outer image, so the edit can also be made inside the
 // file itself. See PkgRepackager.InPlace.cs for that.
@@ -19,15 +19,17 @@ namespace Packwright.Pkg.Writer;
 
 public static partial class PkgRepackager
 {
-    /// <summary>What is needed to write the end of the package again: the new entries and what describes the outer image.</summary>
+    /// <summary>What is needed to write the end of the package again.</summary>
     private sealed class Rewrite
     {
-        public required List<CntEntry> Entries { get; init; }
+        public required IReadOnlyDictionary<uint, byte[]> Replacements { get; init; }
+        /// <summary>The first block of the package, as it was and as it has to be.</summary>
+        public required byte[] OldHeader { get; init; }
         public required byte[] Header { get; init; }
-        public required byte[] Superblock { get; init; }
-        public required bool Upgradable { get; init; }
-        public byte[]? EntryKeys { get; init; }
-        public byte[]? ImageKey { get; init; }
+        public required byte[] Container { get; init; }
+        public required byte[] Archive { get; init; }
+        /// <summary>The new DRM flag, or null when it does not change.</summary>
+        public bool? Upgradable { get; init; }
     }
 
     /// <summary>
@@ -82,47 +84,54 @@ public static partial class PkgRepackager
             throw new NotSupportedException("Only a debug package with an inner image can be rewritten.");
         if (passcode.Length != 32) throw new ArgumentException("The passcode must be exactly 32 characters.", nameof(passcode));
 
-        // ---- entries: everything the source has, with the replacements applied ----------------------------------------
-        var system = new HashSet<uint> { 0x0001, 0x0010, 0x0020, 0x0080, 0x0100, 0x0200 };
-        var entries = new List<CntEntry>();
-        var seen = new HashSet<uint>();
-        foreach (PkgEntry e in source.Entries)
-        {
-            if (system.Contains(e.Id)) continue;
-            seen.Add(e.Id);
-            byte[] data = replacements.TryGetValue(e.Id, out byte[]? replacement)
-                ? replacement
-                : e.IsEncrypted ? source.ReadEntry(e, passcode) : source.ReadEntry(e);
-            entries.Add(new CntEntry
-            {
-                Id = e.Id, Data = data, Length = data.Length,
-                NameOverride = e.Name, Flags1 = e.Flags1, Flags2 = e.Flags2,
-            });
-        }
-        foreach (var (id, bytes) in replacements)
-            if (seen.Add(id)) entries.Add(new CntEntry { Id = id, Data = bytes, Length = bytes.Length });
-        byte[] param = entries.FirstOrDefault(e => e.Id == PkgEntryTable.ParamJson)?.Data
+        // ---- what really changes ----------------------------------------------------------------------------------------
+        PkgEntry paramEntry = source.Entries.FirstOrDefault(e => e.Id == PkgEntryTable.ParamJson)
             ?? throw new InvalidDataException("The package has no param.json.");
-        (string? contentVersion, bool upgradable) = PkgBuilder.ReadParam(param);
+        byte[] ReadStored(PkgEntry e) => e.IsEncrypted ? source.ReadEntry(e, passcode) : source.ReadEntry(e);
+        var changes = new Dictionary<uint, byte[]>();
+        foreach (var (id, bytes) in replacements)
+        {
+            if (id is PkgEntryTable.ImageDigests || PkgEntryTable.IsSystem(id)) throw new ArgumentException($"Entry 0x{id:X4} cannot be replaced.", nameof(replacements));
+            PkgEntry? existing = source.Entries.FirstOrDefault(e => e.Id == id);
+            if (existing is null || !ReadStored(existing).AsSpan().SequenceEqual(bytes)) changes[id] = bytes;
+        }
 
-        // ---- what describes the outer image, taken from the source ------------------------------------------------------
-        byte[] superblock = new byte[OuterPfsWriter.BlockSize];
-        byte[] fih = new byte[FinalImage.HeaderSize];
+        // ---- the parts of the source that are kept -----------------------------------------------------------------------
+        byte[] fih = new byte[FinalImage.HeaderSize], container, archive;
         using (FileStream read = OpenShared(source.Path))
         {
             read.ReadExactly(fih);
-            read.Position = source.SuperblockOffset;
-            read.ReadExactly(superblock);
+            byte[] Segment(string name)
+            {
+                (string _, long offset, long size) = source.Segments.First(segment => segment.Name == name);
+                if (size <= 0 || size > Array.MaxLength) throw new InvalidDataException("The end of this package is missing or not readable.");
+                byte[] bytes = new byte[size];
+                read.Position = offset;
+                read.ReadExactly(bytes);
+                return bytes;
+            }
+            container = Segment("SC");
+            archive = Segment("SI");
         }
-        uint version = FinalImage.ContentVersionBcd(contentVersion);
-        if (version != 0) BinaryPrimitives.WriteUInt32LittleEndian(fih.AsSpan(0x9C), version);
 
-        // The wrapped keys depend only on the content id and the passcode, which stay the same, so they stay too.
-        byte[]? SystemEntry(uint id) => source.Entries.FirstOrDefault(e => e.Id == id) is { IsEncrypted: false } e ? source.ReadEntry(e) : null;
+        // ---- fields that follow the parameter file ------------------------------------------------------------------------
+        byte[] header = fih;
+        bool? upgradable = null;
+        if (changes.TryGetValue(PkgEntryTable.ParamJson, out byte[]? param))
+        {
+            (string? oldVersion, bool oldUpgradable) = PkgBuilder.ReadParam(source.ReadEntry(paramEntry));
+            (string? newVersion, bool newUpgradable) = PkgBuilder.ReadParam(param);
+            uint version = FinalImage.ContentVersionBcd(newVersion);
+            if (version != 0 && newVersion != oldVersion)
+            {
+                header = (byte[])fih.Clone();
+                BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(0x9C), version);
+            }
+            if (newUpgradable != oldUpgradable) upgradable = newUpgradable;
+        }
         return new Rewrite
         {
-            Entries = entries, Header = fih, Superblock = superblock, Upgradable = upgradable,
-            EntryKeys = SystemEntry(PkgEntryTable.EntryKeys), ImageKey = SystemEntry(PkgEntryTable.ImageKey),
+            Replacements = changes, OldHeader = fih, Header = header, Container = container, Archive = archive, Upgradable = upgradable,
         };
     }
 
@@ -155,30 +164,22 @@ public static partial class PkgRepackager
     private static int WriteTail(Stream output, long start, PkgPackage source, Rewrite rewrite, byte[] outerChecksums, PkgKeySet keys,
         string passcode, CancellationToken cancellationToken)
     {
-        CntResult cnt = CntBuilder.Build(output, start, new CntParameters
-        {
-            ContentId = source.ContentId, Passcode = passcode, Keys = keys, Entries = rewrite.Entries, PfsSize = source.PfsSize,
-            ImageSeed = rewrite.Superblock.AsSpan(0x370, 16).ToArray(), SuperblockDigest = Sha3.Hash(rewrite.Superblock),
-            FihDigest = Sha3.Hash(rewrite.Header), Upgradable = rewrite.Upgradable,
-            KeptEntryKeys = rewrite.EntryKeys, KeptImageKey = rewrite.ImageKey,
-        }, cancellationToken);
-
-        byte[] checksums = new byte[outerChecksums.Length + cnt.Size / OuterPfsWriter.BlockSize * 4];
+        byte[] container = CntPatcher.Patch(source, rewrite.Container, rewrite.Replacements, rewrite.OldHeader, rewrite.Header, rewrite.Upgradable,
+            keys, passcode, cancellationToken);
+        byte[] checksums = new byte[outerChecksums.Length + container.Length / OuterPfsWriter.BlockSize * 4];
         outerChecksums.CopyTo(checksums, 0);
-        byte[] block = new byte[OuterPfsWriter.BlockSize];
+        for (int at = 0, line = outerChecksums.Length; at < container.Length; at += OuterPfsWriter.BlockSize, line += 4)
+            BinaryPrimitives.WriteUInt32LittleEndian(checksums.AsSpan(line), Crc32C.Compute(container.AsSpan(at, OuterPfsWriter.BlockSize)));
+
+        var members = new Dictionary<string, byte[]> { ["playgo-chunk.crc"] = checksums };
+        if (rewrite.Replacements.TryGetValue(PkgEntryTable.PlayGoChunk, out byte[]? playGo)) members["playgo-chunk.dat"] = playGo;
+        if (rewrite.Replacements.TryGetValue(0x3000, out byte[]? scenario)) members["playgo-scenario.json"] = scenario;
+        byte[] archive = InstallArchive.Replace(rewrite.Archive, members);
         output.Position = start;
-        for (long at = 0; at < cnt.Size; at += block.Length)
-        {
-            output.ReadExactly(block);
-            BinaryPrimitives.WriteUInt32LittleEndian(checksums.AsSpan((int)(outerChecksums.Length + at / block.Length * 4)), Crc32C.Compute(block));
-        }
-        byte[]? playGo = rewrite.Entries.FirstOrDefault(e => e.Id == PkgEntryTable.PlayGoChunk)?.Data;
-        byte[]? scenario = rewrite.Entries.FirstOrDefault(e => e.Id == 0x3000)?.Data;
-        byte[] archive = FinalImage.BuildArchive(source.ContentId, source.StoredImageSize, playGo, scenario, checksums, null);
-        output.Position = start + cnt.Size;
-        output.Write(archive, 0, archive.Length);
-        output.SetLength(start + cnt.Size + archive.Length);
-        return cnt.EntryCount;
+        output.Write(container);
+        output.Write(archive);
+        output.SetLength(start + container.Length + archive.Length);
+        return (int)BinaryPrimitives.ReadUInt32BigEndian(container.AsSpan(0x10));
     }
 
     private static FileStream OpenShared(string path) =>

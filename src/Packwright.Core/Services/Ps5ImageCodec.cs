@@ -74,6 +74,25 @@ public static class Ps5ImageCodec
         return (ReadRgba(bitmap), bitmap.Width, bitmap.Height);
     }
 
+    /// <summary>Encodes RGBA pixels as a 24-bit PNG without transparency. What is see-through is laid over black.</summary>
+    public static byte[] EncodeOpaquePng(byte[] rgba, int width, int height)
+    {
+        if (rgba.Length < checked(width * height * 4)) throw new ArgumentException("The pixel buffer is too small.", nameof(rgba));
+        byte[] flat = new byte[width * height * 4];
+        for (int i = 0; i < flat.Length; i += 4)
+        {
+            int alpha = rgba[i + 3];
+            for (int c = 0; c < 3; c++) flat[i + c] = (byte)((rgba[i + c] * alpha + 127) / 255);
+            flat[i + 3] = 255;
+        }
+        using var bitmap = new SKBitmap(new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Opaque));
+        CopyRows(flat, width * 4, bitmap.GetPixels(), bitmap.RowBytes, height);
+        using SKImage image = SKImage.FromBitmap(bitmap);
+        using SKData data = image.Encode(SKEncodedImageFormat.Png, 100)
+            ?? throw new InvalidOperationException("The picture could not be saved as PNG.");
+        return data.ToArray();
+    }
+
     /// <summary>Encodes straight-alpha RGBA pixels as a PNG.</summary>
     public static byte[] EncodePng(byte[] rgba, int width, int height)
     {
