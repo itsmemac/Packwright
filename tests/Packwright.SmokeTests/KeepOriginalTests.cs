@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Reflection;
 using Packwright.Pkg.Reader;
 using Packwright.Pkg.Writer;
@@ -32,6 +33,7 @@ internal static class KeepOriginalTests
             else { Interlocked.Increment(ref failed); Console.WriteLine($"  FAIL package {i + 1}: {problem}"); }
         });
         Console.WriteLine($"{same} kept their original, {skipped} cannot be edited (retail, patch or metadata only), {failed} FAILED");
+        Console.WriteLine($"{_manifests} have a manifest, and it was right before and after an edit");
         return failed == 0 && same > 0 ? 0 : 1;
     }
 
@@ -68,9 +70,21 @@ internal static class KeepOriginalTests
             byte[] moved = Tail(package, new Dictionary<uint, byte[]> { [PkgEntryTable.ParamJson] = param });
             foreach (int at in new[] { 0x04, 0x08, 0x70, 0x74, 0x78, 0x80, 0x84, 0x9C })
                 if (!moved.AsSpan(at, 4).SequenceEqual(original.AsSpan(at, 4))) return $"header field 0x{at:X} changed";
+
+            // The manifest some packages have: right before the edit, and right after it for what it says now.
+            foreach ((string when, byte[] tail) in new[] { ("before", original), ("after", moved) })
+            {
+                int end = (int)(BinaryPrimitives.ReadUInt64BigEndian(tail.AsSpan(0x20)) + BinaryPrimitives.ReadUInt64BigEndian(tail.AsSpan(0x28)));
+                if (end == tail.Length || InstallArchive.Read(tail[end..], InstallManifest.FileName) is not { } manifest) break;
+                IReadOnlyList<string> wrong = InstallManifest.Wrong(manifest, InstallManifest.Read(tail[..end], package.CntOffset));
+                if (wrong.Count > 0) return $"the manifest does not describe the package {when} the edit: {string.Join(", ", wrong)}";
+                if (when == "after") Interlocked.Increment(ref _manifests);
+            }
             return null;
         }
     }
+
+    private static int _manifests;
 
     private delegate byte[] Encrypt(byte[] plain, ReadOnlySpan<byte> row, string contentId, string passcode);
 
@@ -79,7 +93,8 @@ internal static class KeepOriginalTests
         Type type = typeof(PkgRepackager);
         object rewrite = type.GetMethod("Prepare", Hidden)!.Invoke(null, [package, replacements, Passcode])!;
         object header = rewrite.GetType().GetProperty("Header")!.GetValue(rewrite)!;
-        object? checksums = type.GetMethod("StoredChecksums", Hidden)!.Invoke(null, [package, header]);
+        bool hasArchive = ((byte[])rewrite.GetType().GetProperty("Archive")!.GetValue(rewrite)!).Length > 0;
+        object? checksums = !hasArchive ? Array.Empty<byte>() : type.GetMethod("StoredChecksums", Hidden)!.Invoke(null, [package, header]);
         if (checksums is null) throw new InvalidDataException("the package's own checksum table does not match it");
         var memory = new MemoryStream();
         type.GetMethod("WriteTail", Hidden)!.Invoke(null, [memory, 0L, package, rewrite, checksums, PkgKeySet.None, Passcode, CancellationToken.None]);

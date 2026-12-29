@@ -103,6 +103,9 @@ internal static class ArtworkEditTests
                 Check("a direct edit gives the same bytes as a copy", Hash(direct) == Hash(copy));
                 Check("nothing is left behind", Directory.GetFiles(images, "*.packwright-*").Length == 0);
 
+                await NoArchiveAsync(images, package, copy, expected, Edit);
+                await ManifestAsync(images, package, expected, Edit);
+
                 string tree2 = Path.Combine(images, "tree");
                 await Jobs.ExtractPackageAsync(direct, tree2, Passcode, new Progress<PackageTaskProgress>(_ => { }), default);
                 foreach (string name in Names)
@@ -125,6 +128,87 @@ internal static class ArtworkEditTests
         }
         Console.WriteLine(_failures == 0 ? "\nALL PASSED" : $"\n{_failures} FAILED");
         return _failures == 0 ? 0 : 1;
+    }
+
+    /// <summary>Some packages have no install metadata archive at the end. They can be edited too, and get none.</summary>
+    private static async Task NoArchiveAsync(string folder, string package, string edited, IReadOnlyDictionary<string, byte[]> expected, Func<bool, MetadataEdit> edit)
+    {
+        string bare = Path.Combine(folder, "bare.pkg"), copy = Path.Combine(folder, "bare-copy.pkg"), direct = Path.Combine(folder, "bare-direct.pkg");
+        File.Copy(package, bare);
+        long end = ContainerEnd(bare);
+        using (var file = new FileStream(bare, FileMode.Open, FileAccess.ReadWrite)) file.SetLength(end);
+        string before = Hash(bare);
+        await ApplyAsync(bare, copy, true, edit(false));
+        Check("without an archive: the original is untouched", Hash(bare) == before);
+        CheckPackage("without an archive, copy", copy, bare, expected);
+        File.Copy(bare, direct);
+        await ApplyAsync(direct, string.Empty, true, edit(true));
+        CheckPackage("without an archive, direct edit", direct, bare, expected);
+        Check("without an archive: both ways give the same bytes", Hash(direct) == Hash(copy));
+        Check("without an archive: all else is as in the package that has one", Hash(copy) == Hash(edited, 0, ContainerEnd(edited)));
+
+        // A failure after writing must put this kind of package back as well.
+        File.Copy(bare, direct, true);
+        string? error = Failure(() => PkgRepackager.ReplaceEntriesInPlace(direct, new Dictionary<uint, byte[]> { [0x1240] = expected["snd0.at9"] },
+            Ps5BuildKeys.Current, Passcode, onWritten: () => throw new IOException("made to fail")));
+        Check("without an archive: a failed edit is undone", error == "made to fail" && Hash(direct) == before);
+        Check("without an archive: nothing is left behind", Directory.GetFiles(folder, "bare*.packwright-*").Length == 0);
+    }
+
+    /// <summary>Some packages carry a manifest that repeats sizes, digests, entries and the title. It must follow an edit.</summary>
+    private static async Task ManifestAsync(string folder, string package, IReadOnlyDictionary<string, byte[]> expected, Func<bool, MetadataEdit> edit)
+    {
+        // The tests' own packages have none, so one is written for this package from what it holds.
+        string path = Path.Combine(folder, "manifest.pkg");
+        byte[] file = File.ReadAllBytes(package);
+        int end = (int)ContainerEnd(package), start;
+        using (PkgPackage opened = PkgPackage.Open(package, Passcode)) start = (int)opened.CntOffset;
+        InstallManifest.Facts facts = InstallManifest.Read(file[start..end], start);
+        string Digest(byte[] value) => "\n      " + string.Join(" ", value.Take(16).Select(b => $"0x{b:x2}")) + "\n      " + string.Join(" ", value.Skip(16).Select(b => $"0x{b:x2}")) + "\n    ";
+        var entries = facts.Entries.Where(entry => !PkgEntryTable.IsSystem(entry.Id)).OrderBy(entry => entry.Offset).ToArray();
+        string xml = $"<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<package-configuration version=\"1.0\">\n  <config version=\"{facts.Texts["contentVersion"]}\" metadata=\"0\">\n" +
+            string.Concat(facts.Numbers.Select(pair => $"    <{pair.Key}>{(pair.Key == "package-size" ? pair.Value.ToString() : $"0x{pair.Value:x16}")}</{pair.Key}>\n")) +
+            string.Concat(facts.Digests.Select(pair => $"    <{pair.Key}>{Digest(pair.Value)}</{pair.Key}>\n")) +
+            string.Concat(facts.Texts.Select(pair => $"    <{pair.Key}>{pair.Value}</{pair.Key}>\n")) + "    <made-up>0x0000000000001234</made-up>\n  </config>\n" +
+            $"  <entries nth-of-image=\"1\" num=\"{entries.Length}\">\n" +
+            string.Concat(entries.Select(entry => $"    <entry offset=\"0x{entry.Offset:x8}\" size=\"0x{entry.Size:x8}\" name=\"{PkgEntryTable.NameOf(entry.Id)}\"/>\n")) +
+            "  </entries>\n  <chunkinfo size=\"400\"><titleName>Starlight Courier</titleName></chunkinfo>\n</package-configuration>\n";
+        var archive = new MemoryStream();
+        using (var from = new System.IO.Compression.ZipArchive(new MemoryStream(file, end, file.Length - end)))
+        using (var to = new System.IO.Compression.ZipArchive(archive, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true))
+        {
+            foreach (var member in from.Entries)
+            {
+                using Stream read = member.Open(), write = to.CreateEntry(member.FullName, System.IO.Compression.CompressionLevel.NoCompression).Open();
+                read.CopyTo(write);
+            }
+            using Stream manifest = to.CreateEntry("common/pfsimage.xml", System.IO.Compression.CompressionLevel.NoCompression).Open();
+            manifest.Write(System.Text.Encoding.UTF8.GetBytes(xml));
+        }
+        File.WriteAllBytes(path, [.. file[..end], .. archive.ToArray()]);
+
+        MetadataEdit change = edit(true);
+        change.Title = "Starlight & Sons <2>";
+        await ApplyAsync(path, string.Empty, true, change);
+        CheckPackage("with a manifest", path, package, expected);
+        file = File.ReadAllBytes(path);
+        end = (int)ContainerEnd(path);
+        byte[] result = InstallArchive.Read(file[end..], InstallManifest.FileName) ?? [];
+        IReadOnlyList<string> wrong = InstallManifest.Wrong(result, InstallManifest.Read(file[start..end], start)).Where(name => name != "titleName").ToArray();
+        Check("with a manifest: it describes the edited package", result.Length > 0 && wrong.Count == 0, string.Join(", ", wrong));
+        string text = System.Text.Encoding.UTF8.GetString(result);
+        Check("with a manifest: the new title is written, and only where the title is", text.Contains("<titleName>Starlight &amp; Sons &lt;2&gt;</titleName>") &&
+            text.Contains("<chunkinfo size=\"400\"><titleName>Starlight Courier</titleName>"));
+        Check("with a manifest: the rest of it stays", text.Contains("<made-up>0x0000000000001234</made-up>"));
+        var document = System.Xml.Linq.XDocument.Parse(text);
+        string[] names = document.Descendants("entry").Select(entry => (string)entry.Attribute("name")!).ToArray();
+        Check("with a manifest: it lists every picture and the music once", Names.All(name => names.Count(other => other == name) == 1), string.Join(" ", names));
+    }
+
+    private static long ContainerEnd(string path)
+    {
+        using PkgPackage package = PkgPackage.Open(path, Passcode);
+        return package.Segments.First(segment => segment.Name == "SI").Offset;
     }
 
     /// <summary>Failures, cancelling and a crash during a direct edit: the old package must come back byte for byte.</summary>
@@ -231,6 +315,11 @@ internal static class ArtworkEditTests
 
         // The checksum table must describe the whole file as it is now.
         (string _, long offset, long size) = package.Segments.First(segment => segment.Name == "SI");
+        if (source.Segments.First(segment => segment.Name == "SI").Size == 0)
+        {
+            Check($"{label}: still ends with its container", size == 0 && offset == new FileInfo(path).Length);
+            return;
+        }
         byte[] file = File.ReadAllBytes(path);
         using var zip = new System.IO.Compression.ZipArchive(new MemoryStream(file, (int)offset, (int)size));
         using Stream member = zip.Entries.First(e => e.Name == "playgo-chunk.crc").Open();

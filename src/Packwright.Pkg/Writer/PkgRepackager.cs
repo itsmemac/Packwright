@@ -27,6 +27,7 @@ public static partial class PkgRepackager
         public required byte[] OldHeader { get; init; }
         public required byte[] Header { get; init; }
         public required byte[] Container { get; init; }
+        /// <summary>The install metadata archive. Empty when the package ends with its container, as some do; none is added then.</summary>
         public required byte[] Archive { get; init; }
         /// <summary>The new DRM flag, or null when it does not change.</summary>
         public bool? Upgradable { get; init; }
@@ -104,7 +105,7 @@ public static partial class PkgRepackager
             byte[] Segment(string name)
             {
                 (string _, long offset, long size) = source.Segments.First(segment => segment.Name == name);
-                if (size <= 0 || size > Array.MaxLength) throw new InvalidDataException("The end of this package is missing or not readable.");
+                if (size > Array.MaxLength) throw new NotSupportedException("The metadata at the end of this package is too large to be edited.");
                 byte[] bytes = new byte[size];
                 read.Position = offset;
                 read.ReadExactly(bytes);
@@ -160,12 +161,21 @@ public static partial class PkgRepackager
         return checksums;
     }
 
-    /// <summary>Writes the metadata container and the install metadata archive at <paramref name="start"/>, and ends the stream there.</summary>
+    /// <summary>Writes the metadata container and, when the package has one, the install metadata archive at <paramref name="start"/>, and ends the stream there.</summary>
     private static int WriteTail(Stream output, long start, PkgPackage source, Rewrite rewrite, byte[] outerChecksums, PkgKeySet keys,
         string passcode, CancellationToken cancellationToken)
     {
         byte[] container = CntPatcher.Patch(source, rewrite.Container, rewrite.Replacements, rewrite.OldHeader, rewrite.Header, rewrite.Upgradable,
             keys, passcode, cancellationToken);
+        output.Position = start;
+        output.Write(container);
+        int entryCount = (int)BinaryPrimitives.ReadUInt32BigEndian(container.AsSpan(0x10));
+        if (rewrite.Archive.Length == 0)
+        {
+            output.SetLength(start + container.Length);
+            return entryCount;
+        }
+
         byte[] checksums = new byte[outerChecksums.Length + container.Length / OuterPfsWriter.BlockSize * 4];
         outerChecksums.CopyTo(checksums, 0);
         for (int at = 0, line = outerChecksums.Length; at < container.Length; at += OuterPfsWriter.BlockSize, line += 4)
@@ -174,12 +184,13 @@ public static partial class PkgRepackager
         var members = new Dictionary<string, byte[]> { ["playgo-chunk.crc"] = checksums };
         if (rewrite.Replacements.TryGetValue(PkgEntryTable.PlayGoChunk, out byte[]? playGo)) members["playgo-chunk.dat"] = playGo;
         if (rewrite.Replacements.TryGetValue(0x3000, out byte[]? scenario)) members["playgo-scenario.json"] = scenario;
+        if (InstallArchive.Read(rewrite.Archive, InstallManifest.FileName) is { } manifest)
+            members[InstallManifest.FileName] = InstallManifest.Update(manifest, InstallManifest.Read(rewrite.Container, source.CntOffset),
+                InstallManifest.Read(container, source.CntOffset));
         byte[] archive = InstallArchive.Replace(rewrite.Archive, members);
-        output.Position = start;
-        output.Write(container);
         output.Write(archive);
         output.SetLength(start + container.Length + archive.Length);
-        return (int)BinaryPrimitives.ReadUInt32BigEndian(container.AsSpan(0x10));
+        return entryCount;
     }
 
     private static FileStream OpenShared(string path) =>

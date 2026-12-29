@@ -49,7 +49,8 @@ public static partial class PkgRepackager
                 if (source.PfsOffset != FinalImage.HeaderSize || tailStart != FinalImage.HeaderSize + source.PfsSize)
                     throw new NotSupportedException("The parts of this package are not in the usual order, so it cannot be edited directly. Write a new copy instead.");
                 header = rewrite.Header;
-                byte[] checksums = StoredChecksums(source, header) ?? OuterChecksums(source, header, null, progress, cancellationToken);
+                byte[] checksums = rewrite.Archive.Length == 0 ? []      // no archive, so no table that would hold them
+                    : StoredChecksums(source, header) ?? OuterChecksums(source, header, null, progress, cancellationToken);
                 progress?.Report(new PkgBuildProgress("CNT", 0, 0));
                 using var tail = new FileStream(tailPath, FileMode.Create, FileAccess.ReadWrite, FileShare.None, 1 << 20);
                 WriteTail(tail, 0, source, rewrite, checksums, keys, passcode, cancellationToken);
